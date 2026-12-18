@@ -15,8 +15,8 @@ from .verses import Passage
 
 FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 
-BEFORE = 0.3        # show before the first word
-AFTER = 1.0         # hide after the last word
+BEFORE = 1.3        # show before the first word (the editor of the example used this value)
+AFTER = 2.0         # hide after the last word
 PAUSE = 5.0         # a longer pause hides the caption
 PAUSE_HOLD = 3.0    # time to hold the caption at a pause
 MIN_SHOW = 2.5
@@ -27,6 +27,7 @@ BOX = (93, 702, 1824, 1044)
 PAD = 32
 REF_SIZE = 44
 TEXT_SIZE = 36
+LINE = 60          # distance between lines
 
 
 @dataclass(frozen=True)
@@ -174,8 +175,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         lines.append(f"Dialogue: 0,{_time(a - offset)},{_time(b - offset)},Box,,0,0,0,,"
                      f"{{\\pos({x1},{y1})\\fad(300,300)\\p1}}m 0 0 l {x2 - x1} 0 {x2 - x1} {y2 - y1} 0 {y2 - y1}\n")
     for c in captions:
-        body = "\\N".join(_safe(line) for line in wrap(c.text))
-        lines.append(f"Dialogue: 1,{_time(c.start - offset)},{_time(c.end - offset)},Verse,,0,0,0,,"
-                     f"{{\\pos({x1 + PAD},{(y1 + y2) // 2})\\fad(300,300)}}"
-                     f"{{\\fs{round(REF_SIZE * scale)}\\b1}}{_safe(c.ref)}{{\\r}}\\N{body}\n")
+        rows = [f"{{\\fs{round(REF_SIZE * scale)}\\b1}}{_safe(c.ref)}", *map(_safe, wrap(c.text))]
+        top = (y1 + y2) / 2 - LINE * (len(rows) - 1) / 2
+        for n, row in enumerate(rows):
+            lines.append(f"Dialogue: 1,{_time(c.start - offset)},{_time(c.end - offset)},Verse,,0,0,0,,"
+                         f"{{\\pos({x1 + PAD},{top + LINE * n:.0f})\\fad(300,300)}}{row}\n")
     return "".join(lines)

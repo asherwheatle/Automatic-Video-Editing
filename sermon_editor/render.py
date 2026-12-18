@@ -12,8 +12,11 @@ from pathlib import Path
 from .captions import FONT_DIR, Caption, to_ass
 from .media import MediaError, ffmpeg_exe, probe, run_ffmpeg
 
-LOUDNESS = "I=-16:TP=-1.5:LRA=11"
-CLEAN = "highpass=f=80,afftdn=nr=8:nf=-45,acompressor=threshold=-32dB:ratio=3:attack=15:release=250"
+# The AAC encoder adds approximately 1 dB to the peaks. The result must be -1.5 dBTP or less.
+LOUDNESS = "I=-16:TP=-3:LRA=11"
+# The noise filter delays the sound by 25 ms. The atrim filter removes the delay.
+CLEAN = ("highpass=f=80,afftdn=nr=8:nf=-45,atrim=start=0.025,asetpts=PTS-STARTPTS,"
+         "acompressor=threshold=-32dB:ratio=3:attack=15:release=250")
 FADE = 0.7
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "10M", "-bufsize", "20M"]
 
@@ -28,6 +31,14 @@ def measure_loudness(src: Path, start: float, end: float, filters: str = "") -> 
     return json.loads(found[0])
 
 
+def sound_filter(src: Path, start: float, end: float) -> str:
+    m = measure_loudness(src, start, end, CLEAN)
+    return (f"{CLEAN},loudnorm={LOUDNESS}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+            f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
+            f":offset={m['target_offset']},aresample=48000"
+            f",afade=t=in:d={FADE},afade=t=out:st={end - start - FADE:.3f}:d={FADE}")
+
+
 def render(src: Path, dst: Path, captions: list[Caption], start: float, end: float) -> None:
     """Write `dst`. The source file is only read. An existing output file is not replaced."""
     if dst.exists():
@@ -38,11 +49,7 @@ def render(src: Path, dst: Path, captions: list[Caption], start: float, end: flo
     if length <= 2 * FADE:
         raise ValueError("The selected part of the video is too short.")
 
-    m = measure_loudness(src, start, end, CLEAN)
-    sound = (f"{CLEAN},loudnorm={LOUDNESS}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
-             f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
-             f":offset={m['target_offset']},aresample=48000"
-             f",afade=t=in:d={FADE},afade=t=out:st={length - FADE:.3f}:d={FADE}")
+    sound = sound_filter(src, start, end)
     picture = ("scale=1920:1080:force_original_aspect_ratio=decrease,"
                "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,"
                "ass=captions.ass:fontsdir=fonts,"

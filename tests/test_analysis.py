@@ -138,3 +138,12 @@ def test_pieces_are_cut_at_a_quiet_point():
 
 def test_short_sound_is_split_safely():
     assert split_at_quiet(np.zeros(100, np.float32), 4) == [0, 100]
+
+
+def test_licensed_bible_file_is_found(tmp_path, monkeypatch):
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "niv.txt").write_text("John 11:35\tsample text\n", "utf-8")
+    monkeypatch.setattr("sermon_editor.bible.DATA", tmp_path)
+    assert load_bible("NIV").verses[0].ref == "John 11:35"
+    with pytest.raises(FileNotFoundError):
+        load_bible("esv")

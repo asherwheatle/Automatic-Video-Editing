@@ -69,7 +69,7 @@ Important results:
 - The outro animation is approximately 6.5 s long.
 - A small speech model on the CPU transcribed the raw sample in 172 s. It made many errors in the verses.
 - A 60 s test export of the raw sample with a caption operated at 5.4 times real speed on the CPU (`libx264`, `veryfast`, 8 Mbps). A full sermon is then approximately 10 min. This test did not include the sound filters, intro or outro.
-- The same test with the NVIDIA encoder failed on the development computer. The cause is not known. An old graphics driver is one possible cause.
+- The same test with the NVIDIA encoder failed on the development computer. The included FFmpeg needs NVIDIA driver 610 or newer. The computer has driver 572.97.
 
 ## 4. User procedure
 
@@ -149,7 +149,10 @@ If the GPU fails, it uses the CPU.
 4. Request the start time, end time and confidence of each word.
 5. Lock the versions of all libraries.
 
-Initial models to compare: `large-v3-turbo` on a GPU, and `small.en` or `medium.en` on a CPU.
+Phase 0 selected `large-v3-turbo` on a GPU and `small.en` on a CPU.
+
+- Do not use the batched mode of the library. It lost up to 20 s of speech.
+- On a CPU, divide the sound at quiet points. Transcribe a maximum of four pieces at the same time.
 
 ### 6.3 Verse detection
 
@@ -178,15 +181,16 @@ Step B must operate without a reference. In the example, the pastor read Proverb
 | Result | Action |
 |---|---|
 | Strong text match | Add the caption. |
-| Weak text match, or text and reference disagree | Add the caption. Mark it for review. |
+| Weak text match, but the pastor gave the verse number or read more than one verse | Add the caption. Mark it for review. |
+| Summary, short quotation or repeated phrase | Do not add a caption. Show it as a suggestion. |
 | Reference without a text match | Do not add a caption. Put it in the "Mentioned only" list. |
 
-Initial limit for a strong match: 60% of the words in the verse. Adjust this value in Phase 0.
+The limit for a strong match is 60% of the verse, by word weight. The limits for weak matches are in `sermon_editor/verses.py`.
 
 **Step D: Set the times.**
 
-- Show the caption 0.3 s before the first matched word.
-- Hide the caption 1 s after the last matched word.
+- Show the caption 1.3 s before the first matched word. The edited example has approximately this value.
+- Hide the caption 2 s after the last matched word.
 - If the pastor stops for more than 5 s, hide the caption 3 s after the last matched word.
 - Show the caption again when the reading continues.
 - If the pastor reads the passage again later, make a new caption.
@@ -252,8 +256,7 @@ In the raw sample, the last speaker finishes at approximately 55 min. Then other
 - Add the title during the export.
 - Use a maximum of two lines for the title. Decrease the font size if the title is long.
 - Show a preview of the title before the export.
-- Use `assets/gicclogo.jpg` as the logo. It is 160x160 pixels and has an off-white background.
-- Make a larger logo with a transparent background before the final design. A small JPEG is not sharp in a 1080p video.
+- Use `assets/gicclogo.png` as the logo. It is 609x554 pixels and transparent. Do not show it higher than 550 pixels.
 - Let the user replace the intro, outro, logo and music files in the settings.
 
 Do not use the Clipchamp stock animations.
@@ -399,7 +402,8 @@ Do Phase 0 first. If verse detection is not satisfactory, the review screen beco
 
 ## 12. Open items for the user
 
-1. Supply a larger logo, if one is available. An SVG file or a PNG file of 1000 pixels or more is best.
-2. Find an NIV text file that you have the right to use. If you do not have one, use the BSB and paste the NIV text during the review.
+1. Find an NIV text file that you have the right to use. If you do not have one, use the BSB and paste the NIV text during the review.
 
-These items do not prevent the start of Phase 0.
+2. Supply three or more raw sermons with different pastors. They are necessary to test the verse detection correctly.
+
+The Phase 0 results are in `docs/PHASE0.md`.

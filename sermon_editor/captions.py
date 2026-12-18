@@ -1,0 +1,181 @@
+"""Change passages into timed captions and an ASS subtitle file."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from pathlib import Path
+
+from PIL import ImageFont
+
+from .bible import tokens
+from .transcribe import Word
+from .verses import Passage
+
+FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+
+BEFORE = 0.3        # show before the first word
+AFTER = 1.0         # hide after the last word
+PAUSE = 5.0         # a longer pause hides the caption
+PAUSE_HOLD = 3.0    # time to hold the caption at a pause
+MIN_SHOW = 2.5
+MAX_LINES = 3
+
+# Values from the edited example, in a 1920x1080 picture.
+BOX = (93, 702, 1824, 1044)
+PAD = 32
+REF_SIZE = 44
+TEXT_SIZE = 36
+
+
+@dataclass(frozen=True)
+class Caption:
+    ref: str
+    text: str
+    start: float
+    end: float
+
+
+@lru_cache
+def _font(size: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(FONT_DIR / "DMSans-Regular.ttf"), size)
+
+
+def wrap(text: str) -> list[str]:
+    width = BOX[2] - BOX[0] - 2 * PAD
+    lines, line = [], ""
+    for word in text.split():
+        trial = f"{line} {word}".strip()
+        if line and _font(TEXT_SIZE).getlength(trial) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return [*lines, line] if line else lines
+
+
+@dataclass
+class _Item:
+    word: str
+    verse: int
+    time: tuple[float, float] | None
+
+
+def _items(passage: Passage, words: list[Word]) -> list[_Item]:
+    """Bible words in order, with the time of each word that the speech contains."""
+    out = []
+    for m in passage.matches:
+        spoken = dict(m.pairs)
+        n = 0
+        for display in m.verse.text.split():
+            times = []
+            for _ in tokens(display):
+                if n in spoken:
+                    times.append(words[spoken[n]])
+                n += 1
+            out.append(_Item(display, m.verse.number,
+                             (times[0].start, times[-1].end) if times else None))
+    return out
+
+
+def _parts(items: list[_Item]) -> list[list[_Item]]:
+    """Divide at the end of a sentence, then at other punctuation, then at a word."""
+    def fits(part: list[_Item]) -> bool:
+        return len(wrap(" ".join(i.word for i in part))) <= MAX_LINES
+
+    out, rest = [], items
+    while rest:
+        if fits(rest):
+            out.append(rest)
+            break
+        limit = 1
+        while limit < len(rest) and fits(rest[: limit + 1]):
+            limit += 1
+        cut = limit
+        for pattern, least in ((r"[.?!][\"'\u201d\u2019)]*$", 0.4), (r"[,;:\u2014][\"'\u201d\u2019)]*$", 0.4)):
+            ends = [n for n in range(1, limit + 1) if re.search(pattern, rest[n - 1].word) and n >= limit * least]
+            if ends:
+                cut = ends[-1]
+                break
+        out.append(rest[:cut])
+        rest = rest[cut:]
+    return out
+
+
+def _label(passage: Passage, part: list[_Item]) -> str:
+    v = passage.matches[0].verse
+    a, b = part[0].verse, part[-1].verse
+    return f"{v.book} {v.chapter}:{a}" + (f"-{b}" if b != a else "")
+
+
+def build_captions(passages: list[Passage], words: list[Word]) -> list[Caption]:
+    out: list[Caption] = []
+    for passage in passages:
+        for part in _parts(_items(passage, words)):
+            times = [i.time for i in part if i.time]
+            if not times:
+                continue
+            text = " ".join(i.word for i in part)
+            begin, last = times[0]
+            for start, end in [*times[1:], (float("inf"), 0.0)]:
+                if start - last > PAUSE:
+                    hold = AFTER if start == float("inf") else PAUSE_HOLD
+                    out.append(Caption(_label(passage, part), text, max(0.0, begin - BEFORE),
+                                       max(last + hold, begin - BEFORE + MIN_SHOW)))
+                    begin = start
+                last = max(last, end) if start != float("inf") else last
+    out.sort(key=lambda c: c.start)
+    # Two captions must not be on the screen together. Close small gaps between parts.
+    for n in range(len(out) - 1):
+        a, b = out[n], out[n + 1]
+        if a.end > b.start or b.start - a.end < 1.5:
+            out[n] = replace(a, end=b.start)
+    return [c for c in out if c.end - c.start > 0.5]
+
+
+def _time(seconds: float) -> str:
+    cs = max(0, round(seconds * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
+
+
+def _safe(text: str) -> str:
+    return text.replace("\\", "/").replace("{", "(").replace("}", ")")
+
+
+def to_ass(captions: list[Caption], offset: float = 0.0) -> str:
+    """`offset` is the trim start. The caption times refer to the raw file."""
+    x1, y1, x2, y2 = BOX
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Box,DM Sans,20,&H26000000,&H0,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+Style: Verse,DM Sans,{{size}},&H00FFFFFF,&H0,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,4,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    # libass uses the line height of the font for its size. Pillow uses the em size.
+    scale = sum(_font(1000).getmetrics()) / 1000
+    lines = [head.replace("{size}", str(round(TEXT_SIZE * scale)))]
+    groups: list[list[float]] = []
+    for c in captions:
+        if groups and abs(groups[-1][1] - c.start) < 0.01:
+            groups[-1][1] = c.end
+        else:
+            groups.append([c.start, c.end])
+    for a, b in groups:
+        lines.append(f"Dialogue: 0,{_time(a - offset)},{_time(b - offset)},Box,,0,0,0,,"
+                     f"{{\\pos({x1},{y1})\\fad(300,300)\\p1}}m 0 0 l {x2 - x1} 0 {x2 - x1} {y2 - y1} 0 {y2 - y1}\n")
+    for c in captions:
+        body = "\\N".join(_safe(line) for line in wrap(c.text))
+        lines.append(f"Dialogue: 1,{_time(c.start - offset)},{_time(c.end - offset)},Verse,,0,0,0,,"
+                     f"{{\\pos({x1 + PAD},{(y1 + y2) // 2})\\fad(300,300)}}"
+                     f"{{\\fs{round(REF_SIZE * scale)}\\b1}}{_safe(c.ref)}{{\\r}}\\N{body}\n")
+    return "".join(lines)

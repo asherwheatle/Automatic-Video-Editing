@@ -4,7 +4,7 @@ import pytest
 from sermon_editor.bible import Bible, load_bible, tokens
 from sermon_editor.captions import BOX, MAX_LINES, PAD, TEXT_SIZE, _font, build_captions, to_ass, wrap
 from sermon_editor.media import SAMPLE_RATE, MediaError, parse_probe
-from sermon_editor.transcribe import Word
+from sermon_editor.transcribe import Word, split_at_quiet
 from sermon_editor.trim import suggest_trim
 from sermon_editor.verses import VerseFinder
 
@@ -126,3 +126,15 @@ def test_bible_file_without_verses(tmp_path):
 
 def test_stems_agree():
     assert tokens("believes believed believing") == ["believ"] * 3
+
+
+def test_pieces_are_cut_at_a_quiet_point():
+    audio = np.ones(SAMPLE_RATE * 100, np.float32)
+    audio[SAMPLE_RATE * 55: SAMPLE_RATE * 56] = 0
+    a, cut, b = split_at_quiet(audio, 2)
+    assert (a, b) == (0, len(audio))
+    assert 55 <= cut / SAMPLE_RATE <= 56
+
+
+def test_short_sound_is_split_safely():
+    assert split_at_quiet(np.zeros(100, np.float32), 4) == [0, 100]

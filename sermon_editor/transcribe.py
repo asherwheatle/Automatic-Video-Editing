@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import os
 import site
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
+
+from .media import SAMPLE_RATE
 
 GPU_MODEL = "large-v3-turbo"
 CPU_MODEL = "small.en"
@@ -40,23 +44,48 @@ def gpu_available() -> bool:
         return False
 
 
+def split_at_quiet(audio: np.ndarray, pieces: int, search: float = 15.0) -> list[int]:
+    """Return the limits of the pieces. Each cut is at the quietest 0.3 s near an equal division."""
+    step = SAMPLE_RATE // 10
+    cuts = [0]
+    for n in range(1, pieces):
+        middle = len(audio) * n // pieces
+        low = max(cuts[-1] + step, middle - int(search * SAMPLE_RATE))
+        part = audio[low: middle + int(search * SAMPLE_RATE)]
+        blocks = part[: len(part) // step * step].reshape(-1, step)
+        if len(blocks) < 3:
+            continue
+        energy = np.convolve((blocks.astype(np.float64) ** 2).sum(axis=1), np.ones(3), "valid")
+        cuts.append(low + int(energy.argmin()) * step + step * 3 // 2)
+    return [*cuts, len(audio)]
+
+
 def _run(audio: np.ndarray, model: str, device: str, compute: str) -> list[Word]:
     from faster_whisper import WhisperModel
 
-    threads = max(4, (os.cpu_count() or 4) // 2)
-    whisper = WhisperModel(model, device=device, compute_type=compute, cpu_threads=threads)
-    # The samples are given directly: the library's own file loader fails with current PyAV.
-    # Do not use the batched pipeline: it lost up to 20 s of speech at the chunk limits.
-    segments, _ = whisper.transcribe(
-        audio, language="en", word_timestamps=True, beam_size=5,
-        vad_filter=True, vad_parameters={"threshold": 0.3, "min_silence_duration_ms": 1500},
-        condition_on_previous_text=False,
-    )
-    return [
-        Word(w.word.strip(), round(float(w.start), 2), round(float(w.end), 2),
-             round(float(w.probability), 3))
-        for s in segments for w in (s.words or [])
-    ]
+    # On a CPU, some pieces at the same time are faster than one piece with all threads.
+    cores = os.cpu_count() or 4
+    workers = 1 if device == "cuda" or len(audio) < 120 * SAMPLE_RATE else max(1, min(4, cores // 4))
+    whisper = WhisperModel(model, device=device, compute_type=compute,
+                           cpu_threads=min(4, cores), num_workers=workers)
+    limits = split_at_quiet(audio, workers)
+
+    def one(piece: tuple[int, int]) -> list[Word]:
+        start, end = piece
+        offset = start / SAMPLE_RATE
+        # Do not use the batched pipeline: it lost up to 20 s of speech at the chunk limits.
+        # The samples are given directly: the library's own file loader fails with current PyAV.
+        segments, _ = whisper.transcribe(
+            audio[start:end], language="en", word_timestamps=True, beam_size=5,
+            vad_filter=True, vad_parameters={"threshold": 0.3, "min_silence_duration_ms": 1500},
+            condition_on_previous_text=False,
+        )
+        return [Word(w.word.strip(), round(float(w.start) + offset, 2),
+                     round(float(w.end) + offset, 2), round(float(w.probability), 3))
+                for s in segments for w in (s.words or [])]
+
+    with ThreadPoolExecutor(workers) as pool:
+        return [w for words in pool.map(one, pairwise(limits)) for w in words]
 
 
 def transcribe(

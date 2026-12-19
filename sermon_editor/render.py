@@ -20,8 +20,6 @@ LOUDNESS = "I=-16:TP=-3:LRA=11"
 STEREO = "aformat=sample_rates=48000:channel_layouts=stereo"
 CLEAN = (f"{STEREO},highpass=f=80,afftdn=nr=8:nf=-45,atrim=start=0.025,asetpts=PTS-STARTPTS,"
          "acompressor=threshold=-32dB:ratio=3:attack=15:release=250")
-# The loudnorm filter does not stop all peaks in its first seconds.
-LIMIT = "alimiter=limit=-3dB:attack=2:release=50:level=0:latency=1"
 FADE = 0.7
 MUSIC_LEVEL = -18.0     # LUFS. A little less than the speech.
 MUSIC_PEAK = -3.0
@@ -29,6 +27,8 @@ MUSIC_FADE = 1.2
 FIT = ("scale=1920:1080:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,"
        "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1")
 FINISH = "format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+# At 192k, the AAC encoder of FFmpeg made a 2.5 dB peak in one frame of the raw sample.
+AAC = ["-c:a", "aac", "-b:a", "256k"]
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "10M", "-bufsize", "20M"]
 
 
@@ -47,7 +47,7 @@ def sound_filter(src: Path, start: float, end: float) -> str:
     m = measure_loudness(src, start, end, CLEAN)
     return (f"{CLEAN},loudnorm={LOUDNESS}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
             f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
-            f":offset={m['target_offset']},aresample=48000,{LIMIT}"
+            f":offset={m['target_offset']},aresample=48000"
             f",afade=t=in:d={FADE},afade=t=out:st={end - start - FADE:.3f}:d={FADE}")
 
 
@@ -150,5 +150,5 @@ def render(src: Path, dst: Path, captions: list[Caption], start: float, end: flo
     graph.append("".join(f"[{p}v][{p}a]" for p in order) + f"concat=n={len(order)}:v=1:a=1[v][a]")
     _run([*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-r", info.fps, *X264,
           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"], dst, files)
+          *AAC, "-movflags", "+faststart"], dst, files)
     return offset

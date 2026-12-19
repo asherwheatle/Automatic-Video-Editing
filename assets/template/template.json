@@ -1,0 +1,9 @@
+{
+  "church": "Gainesville International Christian Church",
+  "logo": "../gicclogo.png",
+  "intro": { "video": "intro.mp4", "music": "intro-music.m4a", "textAt": 2.0 },
+  "outro": { "video": "outro.mp4", "music": "outro-music.m4a", "textAt": 1.0, "text": "THANK YOU" },
+  "credits": [
+    "Music: \"Inspired\" Kevin MacLeod (incompetech.com)\nLicensed under Creative Commons: By Attribution 4.0 License\nhttp://creativecommons.org/licenses/by/4.0/"
+  ]
+}

@@ -43,6 +43,11 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(FONT_DIR / "DMSans-Regular.ttf"), size)
 
 
+def font_scale() -> float:
+    """libass uses the line height of the font for its size. Pillow uses the em size."""
+    return sum(_font(1000).getmetrics()) / 1000
+
+
 def wrap(text: str) -> list[str]:
     width = BOX[2] - BOX[0] - 2 * PAD
     lines, line = [], ""
@@ -135,12 +140,12 @@ def build_captions(passages: list[Passage], words: list[Word]) -> list[Caption]:
     return [c for c in out if c.end - c.start > 0.5]
 
 
-def _time(seconds: float) -> str:
+def ass_time(seconds: float) -> str:
     cs = max(0, round(seconds * 100))
     return f"{cs // 360000}:{cs // 6000 % 60:02}:{cs // 100 % 60:02}.{cs % 100:02}"
 
 
-def _safe(text: str) -> str:
+def safe(text: str) -> str:
     return text.replace("\\", "/").replace("{", "(").replace("}", ")")
 
 
@@ -162,8 +167,7 @@ Style: Verse,DM Sans,{{size}},&H00FFFFFF,&H0,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,4
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    # libass uses the line height of the font for its size. Pillow uses the em size.
-    scale = sum(_font(1000).getmetrics()) / 1000
+    scale = font_scale()
     lines = [head.replace("{size}", str(round(TEXT_SIZE * scale)))]
     groups: list[list[float]] = []
     for c in captions:
@@ -172,12 +176,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         else:
             groups.append([c.start, c.end])
     for a, b in groups:
-        lines.append(f"Dialogue: 0,{_time(a - offset)},{_time(b - offset)},Box,,0,0,0,,"
+        lines.append(f"Dialogue: 0,{ass_time(a - offset)},{ass_time(b - offset)},Box,,0,0,0,,"
                      f"{{\\pos({x1},{y1})\\fad(300,300)\\p1}}m 0 0 l {x2 - x1} 0 {x2 - x1} {y2 - y1} 0 {y2 - y1}\n")
     for c in captions:
-        rows = [f"{{\\fs{round(REF_SIZE * scale)}\\b1}}{_safe(c.ref)}", *map(_safe, wrap(c.text))]
+        rows = [f"{{\\fs{round(REF_SIZE * scale)}\\b1}}{safe(c.ref)}", *map(safe, wrap(c.text))]
         top = (y1 + y2) / 2 - LINE * (len(rows) - 1) / 2
         for n, row in enumerate(rows):
-            lines.append(f"Dialogue: 1,{_time(c.start - offset)},{_time(c.end - offset)},Verse,,0,0,0,,"
+            lines.append(f"Dialogue: 1,{ass_time(c.start - offset)},{ass_time(c.end - offset)},Verse,,0,0,0,,"
                          f"{{\\pos({x1 + PAD},{top + LINE * n:.0f})\\fad(300,300)}}{row}\n")
     return "".join(lines)

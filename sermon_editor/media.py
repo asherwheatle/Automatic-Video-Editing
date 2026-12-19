@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tempfile
 import wave
 from dataclasses import dataclass
 from pathlib import Path
 
 import imageio_ffmpeg
 import numpy as np
+
+from .jobs import Progress
 
 SAMPLE_RATE = 16_000
 # The raw recordings are quiet and uneven, so the speech is levelled before transcription.
@@ -32,18 +35,34 @@ def ffmpeg_exe() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def run_ffmpeg(args: list[str]) -> str:
-    """Run FFmpeg and return its log. Raise MediaError with the end of the log on failure."""
-    proc = subprocess.run(
-        [ffmpeg_exe(), "-hide_banner", "-nostdin", *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+def run_ffmpeg(args: list[str], progress: Progress | None = None, seconds: float = 0.0,
+               cwd: str | None = None) -> str:
+    """Run FFmpeg and return its log. Raise MediaError with the end of the log on failure.
+
+    With `progress`, report the completed part of `seconds`. A cancelled job stops FFmpeg.
+    """
+    with tempfile.TemporaryFile() as log:       # a pipe could become full and stop FFmpeg
+        proc = subprocess.Popen(
+            [ffmpeg_exe(), "-hide_banner", "-nostdin", "-nostats", "-progress", "pipe:1", *args],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=log, cwd=cwd)
+        try:
+            for line in proc.stdout:
+                found = re.match(rb"out_time_us=(\d+)", line)
+                if progress and found and seconds:
+                    progress.update(int(found[1]) / 1e6 / seconds)
+                elif progress:
+                    progress.check()
+            proc.wait()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+        log.seek(0)
+        text = log.read().decode("utf-8", "replace")
     if proc.returncode:
-        raise MediaError("FFmpeg failed:\n" + "\n".join(proc.stderr.splitlines()[-15:]))
-    return proc.stderr
+        raise MediaError("FFmpeg failed:\n" + "\n".join(text.splitlines()[-15:]))
+    return text
 
 
 # imageio-ffmpeg does not supply ffprobe, so the FFmpeg log is parsed.
@@ -79,7 +98,8 @@ def probe(path: Path, need_sound: bool = True) -> MediaInfo:
     return parse_probe(proc.stderr, need_sound)
 
 
-def extract_audio(src: Path, speech: Path, original: Path, full: Path) -> None:
+def extract_audio(src: Path, speech: Path, original: Path, full: Path,
+                  progress: Progress | None = None) -> None:
     """Read the source one time. Write levelled sound for the model, the original sound,
     and a full-quality copy. The export measures the loudness of the copy, not of the large source."""
     pcm = ["-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le"]
@@ -87,8 +107,8 @@ def extract_audio(src: Path, speech: Path, original: Path, full: Path) -> None:
         ["-v", "error", "-y", "-i", str(src), "-filter_complex",
          f"[0:a:0]asplit=3[a][b][c];[a]{SPEECH_FILTER}[s]",
          "-map", "[s]", *pcm, str(speech), "-map", "[b]", *pcm, str(original),
-         "-map", "[c]", "-c:a", "flac", "-compression_level", "2", str(full)]
-    )
+         "-map", "[c]", "-c:a", "flac", "-compression_level", "2", str(full)],
+        progress, probe(src).duration)
 
 
 def load_wav(path: Path) -> np.ndarray:

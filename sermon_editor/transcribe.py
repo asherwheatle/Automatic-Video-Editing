@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .jobs import Progress
 from .media import SAMPLE_RATE
 
 GPU_MODEL = "large-v3-turbo"
@@ -60,7 +61,7 @@ def split_at_quiet(audio: np.ndarray, pieces: int, search: float = 15.0) -> list
     return [*cuts, len(audio)]
 
 
-def _run(audio: np.ndarray, model: str, device: str, compute: str) -> list[Word]:
+def _run(audio: np.ndarray, model: str, device: str, compute: str, progress: Progress) -> list[Word]:
     from faster_whisper import WhisperModel
 
     # On a CPU, some pieces at the same time are faster than one piece with all threads.
@@ -69,8 +70,9 @@ def _run(audio: np.ndarray, model: str, device: str, compute: str) -> list[Word]
     whisper = WhisperModel(model, device=device, compute_type=compute,
                            cpu_threads=min(4, cores), num_workers=workers)
     limits = split_at_quiet(audio, workers)
+    done = [0.0] * workers     # seconds completed in each piece
 
-    def one(piece: tuple[int, int]) -> list[Word]:
+    def one(number: int, piece: tuple[int, int]) -> list[Word]:
         start, end = piece
         offset = start / SAMPLE_RATE
         # Do not use the batched pipeline: it lost up to 20 s of speech at the chunk limits.
@@ -80,27 +82,34 @@ def _run(audio: np.ndarray, model: str, device: str, compute: str) -> list[Word]
             vad_filter=True, vad_parameters={"threshold": 0.3, "min_silence_duration_ms": 1500},
             condition_on_previous_text=False,
         )
-        return [Word(w.word.strip(), round(float(w.start) + offset, 2),
-                     round(float(w.end) + offset, 2), round(float(w.probability), 3))
-                for s in segments for w in (s.words or [])]
+        words = []
+        for s in segments:
+            words += [Word(w.word.strip(), round(float(w.start) + offset, 2),
+                           round(float(w.end) + offset, 2), round(float(w.probability), 3))
+                      for w in (s.words or [])]
+            done[number] = float(s.end)
+            progress.update(sum(done) * SAMPLE_RATE / len(audio))
+        return words
 
     with ThreadPoolExecutor(workers) as pool:
-        return [w for words in pool.map(one, pairwise(limits)) for w in words]
+        return [w for words in pool.map(one, range(workers), pairwise(limits)) for w in words]
 
 
 def transcribe(
-    audio: np.ndarray, device: str = "auto", model: str | None = None
+    audio: np.ndarray, device: str = "auto", model: str | None = None,
+    progress: Progress | None = None,
 ) -> tuple[list[Word], str]:
     """Return the words and a description of the engine. Fall back to the CPU if the GPU fails."""
+    progress = progress or Progress()
     if device == "cuda" or (device == "auto" and gpu_available()):
         _add_cuda_dlls()
         name = model or GPU_MODEL
         try:
-            return _run(audio, name, "cuda", "int8_float16"), f"{name} (GPU)"
+            return _run(audio, name, "cuda", "int8_float16", progress), f"{name} (GPU)"
         except (RuntimeError, OSError) as error:
             if device == "cuda":
                 raise
             print(f"GPU transcription failed ({error}). Using the CPU.")
             model = None
     name = model or CPU_MODEL
-    return _run(audio, name, "cpu", "int8"), f"{name} (CPU)"
+    return _run(audio, name, "cpu", "int8", progress), f"{name} (CPU)"

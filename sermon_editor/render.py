@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 import tempfile
 from fractions import Fraction
 from pathlib import Path
 
 from .captions import FONT_DIR, Caption, to_ass
-from .media import MediaError, ffmpeg_exe, probe, probe_video, run_ffmpeg
+from .jobs import Progress
+from .media import MediaError, probe, probe_video, run_ffmpeg
 from .titles import Part, Template, part_ass
 
 # The AAC encoder adds approximately 1 dB to the peaks. The result must be -1.5 dBTP or less.
@@ -32,19 +32,20 @@ AAC = ["-c:a", "aac", "-b:a", "256k"]
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", "10M", "-bufsize", "20M"]
 
 
-def measure_loudness(src: Path, start: float, end: float, filters: str = "") -> dict[str, str]:
+def measure_loudness(src: Path, start: float, end: float, filters: str = "",
+                     progress: Progress | None = None) -> dict[str, str]:
     chain = f"{filters + ',' if filters else ''}loudnorm={LOUDNESS}:print_format=json"
     log = run_ffmpeg(["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(src),
-                      "-map", "0:a:0", "-vn", "-af", chain, "-f", "null", "-"])
+                      "-map", "0:a:0", "-vn", "-af", chain, "-f", "null", "-"], progress, end - start)
     found = re.search(r"\{[^{}]*input_i[^{}]*\}", log)
     if not found:
         raise MediaError("FFmpeg did not report the loudness.")
     return json.loads(found[0])
 
 
-def sound_filter(src: Path, start: float, end: float) -> str:
+def sound_filter(src: Path, start: float, end: float, progress: Progress | None = None) -> str:
     """`src` can be the saved copy of the sound. It has the same times as the video."""
-    m = measure_loudness(src, start, end, CLEAN)
+    m = measure_loudness(src, start, end, CLEAN, progress)
     return (f"{CLEAN},loudnorm={LOUDNESS}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
             f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
             f":offset={m['target_offset']},aresample=48000"
@@ -74,7 +75,8 @@ def _title_picture(video: int, logo: int, part: Part, length: float, ass: str, f
             f"fade=t=in:d=0.3,fade=t=out:st={length - FADE:.3f}:d={FADE},{FINISH}[{out}]")
 
 
-def _run(args: list[str], dst: Path, files: dict[str, str]) -> None:
+def _run(args: list[str], dst: Path, files: dict[str, str],
+         progress: Progress | None = None, seconds: float = 0.0) -> None:
     """Run FFmpeg in a temporary folder, so the filters do not contain a Windows path.
 
     Write to a temporary name. An existing output file is not replaced.
@@ -83,16 +85,15 @@ def _run(args: list[str], dst: Path, files: dict[str, str]) -> None:
         raise FileExistsError(f"The output file exists: {dst}")
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.resolve().with_suffix(".part" + dst.suffix)
-    with tempfile.TemporaryDirectory() as tmp:
-        for name, text in files.items():
-            Path(tmp, name).write_text(text, encoding="utf-8")
-        shutil.copytree(FONT_DIR, Path(tmp, "fonts"))
-        proc = subprocess.run(
-            [ffmpeg_exe(), "-hide_banner", "-nostdin", "-v", "error", "-y", *args, str(part)],
-            cwd=tmp, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode:
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                Path(tmp, name).write_text(text, encoding="utf-8")
+            shutil.copytree(FONT_DIR, Path(tmp, "fonts"))
+            run_ffmpeg(["-v", "error", "-y", *args, str(part)], progress, seconds, cwd=tmp)
+    except BaseException:       # also a cancelled job
         part.unlink(missing_ok=True)
-        raise MediaError("The export failed:\n" + "\n".join(proc.stderr.splitlines()[-15:]))
+        raise
     part.rename(dst)
 
 
@@ -112,7 +113,8 @@ def preview(dst: Path, template: Template) -> None:
 
 
 def render(src: Path, dst: Path, captions: list[Caption], start: float, end: float,
-           template: Template | None = None, sound: Path | None = None) -> float:
+           template: Template | None = None, sound: Path | None = None,
+           progress: Progress | None = None) -> float:
     """Write `dst` and return the time at which the sermon starts in it.
 
     The source file is only read. Without a template there is no intro and no outro.
@@ -127,13 +129,16 @@ def render(src: Path, dst: Path, captions: list[Caption], start: float, end: flo
     if length <= 2 * FADE:
         raise ValueError("The selected part of the video is too short.")
 
-    voice = sound_filter(sound if sound and sound.is_file() else src, start, start + length)
+    progress = progress or Progress()
+    progress.plan({"loudness": 15, "video": 85})
+    progress.start("loudness")
+    voice = sound_filter(sound if sound and sound.is_file() else src, start, start + length, progress)
     files = {"captions.ass": to_ass(captions, start)}
     inputs = ["-ss", f"{start:.3f}", "-t", f"{length:.6f}", "-i", str(src.resolve())]
     graph = [f"[0:v:0]{FIT},fps={info.fps},ass=captions.ass:fontsdir=fonts,"
              f"fade=t=in:d={FADE},fade=t=out:st={length - FADE:.3f}:d={FADE},{FINISH}[mainv]",
              f"[0:a:0]{voice},{_exact(length)}[maina]"]
-    order, offset = ["main"], 0.0
+    order, offset, total = ["main"], 0.0, length
 
     if template:
         for n, (name, part) in enumerate((("intro", template.intro), ("outro", template.outro))):
@@ -143,12 +148,14 @@ def render(src: Path, dst: Path, captions: list[Caption], start: float, end: flo
             files[f"{name}.ass"] = part_ass(part, seconds)
             graph += [_title_picture(video, video + 1, part, seconds, f"{name}.ass", info.fps, f"{name}v"),
                       f"[{video + 2}:a:0]{_music(part, seconds)}[{name}a]"]
+            total += seconds
             if name == "intro":
                 offset = seconds
         order = ["intro", "main", "outro"]
 
     graph.append("".join(f"[{p}v][{p}a]" for p in order) + f"concat=n={len(order)}:v=1:a=1[v][a]")
+    progress.start("video")
     _run([*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-r", info.fps, *X264,
           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-          *AAC, "-movflags", "+faststart"], dst, files)
+          *AAC, "-movflags", "+faststart"], dst, files, progress, total)
     return offset

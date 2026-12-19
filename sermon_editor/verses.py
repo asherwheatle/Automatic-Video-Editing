@@ -14,6 +14,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from .bible import Bible, Verse, tokens
+from .jobs import Progress
 from .references import Mention, find_mentions
 from .transcribe import Word
 
@@ -24,6 +25,7 @@ NEED_VERSE = 0.35     # the verse was mentioned immediately before, or the next 
 STRONG = 0.60         # below this value the passage is marked for review
 PARTIAL = 0.42        # an announced verse below this value is only a partial quotation
 REPEAT = 0.80         # a verse that was read before must agree this well to be a new reading
+LONG_VERSE = 15       # matched words that a verse without a reference must have
 BAG = 0.28            # fast filter: minimum part of the verse words that occur in the window
 MIN_WEIGHT = 1.8      # minimum matched weight, so that usual phrases are not accepted
 MIN_DENSITY = 0.35    # minimum part of the spoken words that belongs to the verse
@@ -140,7 +142,7 @@ class VerseFinder:
                 if j < len(items):
                     yield i, (a, items[j])
 
-    def find(self, words: list[Word]) -> tuple[list[Passage], list[Mention]]:
+    def find(self, words: list[Word], progress: Progress | None = None) -> tuple[list[Passage], list[Mention]]:
         speech: list[str] = []
         owner: list[int] = []  # transcript word of each token
         for n, word in enumerate(words):
@@ -148,7 +150,7 @@ class VerseFinder:
                 speech.append(t)
                 owner.append(n)
         mentions = find_mentions([w.text for w in words])
-        accepted = self._select(self._candidates(speech, owner, mentions))
+        accepted = self._select(self._candidates(speech, owner, mentions, progress or Progress()))
         passages = self._passages(accepted, words)
         self._fill(passages, words, mentions)
         self._classify(passages, words)
@@ -156,7 +158,7 @@ class VerseFinder:
 
     # --- candidates -------------------------------------------------------------------------
 
-    def _candidates(self, speech, owner, mentions) -> list[Match]:
+    def _candidates(self, speech, owner, mentions, progress: Progress) -> list[Match]:
         hits: dict[int, list[int]] = defaultdict(list)
         for pos, pair in self._word_pairs(speech):
             for verse in self.index.get(pair, ()):
@@ -193,7 +195,9 @@ class VerseFinder:
 
         found = []
         spoken = [m.word for m in mentions]
-        for n, begin, end in windows:
+        for count, (n, begin, end) in enumerate(windows):
+            if count % 50 == 0:
+                progress.update(count / len(windows))
             match = self._match(n, speech, owner, begin, end)
             if match and match.coverage >= NEED_VERSE:
                 match.need = self._need(match, mentions, spoken)
@@ -338,12 +342,18 @@ class VerseFinder:
             first = p.matches[0].first
             before = " ".join(w.text for w in words[max(0, first - 25): first])
             announced = any(m.announced for m in p.matches)
-            if _last(_SUMMARY, before) > _last(_READING, before):
+            cue, summary = _last(_READING, before), _last(_SUMMARY, before)
+            # The verses that `_fill` added have no match of their own.
+            matched = [m.coverage for m in p.matches if m.coverage > 0]
+            if len(p.matches) == 1 and p.matches[0].need == NEED_NONE:
+                # Without a reference, a short verse is usually a quotation from memory.
+                p.is_reading = p.coverage >= STRONG and len(p.matches[0].pairs) >= LONG_VERSE
+            elif summary > cue:
                 p.is_reading = p.coverage >= REPEAT and len(p.matches) > 1
             elif indexes <= done:
-                p.is_reading = p.coverage >= REPEAT or announced and p.coverage >= STRONG
+                p.is_reading = p.coverage >= REPEAT or announced and p.coverage >= (PARTIAL if cue >= 0 else STRONG)
             elif announced or len(p.matches) > 1:
-                p.is_reading = p.coverage >= PARTIAL
+                p.is_reading = p.coverage >= PARTIAL or sum(matched) / len(matched) >= STRONG
             else:
                 p.is_reading = p.coverage >= STRONG
             if p.is_reading:

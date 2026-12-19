@@ -25,6 +25,7 @@ NEED_VERSE = 0.35     # the verse was mentioned immediately before, or the next 
 STRONG = 0.60         # below this value the passage is marked for review
 PARTIAL = 0.42        # an announced verse below this value is only a partial quotation
 REPEAT = 0.80         # a verse that was read before must agree this well to be a new reading
+LONG_VERSE = 15       # matched words that a verse without a reference must have
 BAG = 0.28            # fast filter: minimum part of the verse words that occur in the window
 MIN_WEIGHT = 1.8      # minimum matched weight, so that usual phrases are not accepted
 MIN_DENSITY = 0.35    # minimum part of the spoken words that belongs to the verse
@@ -341,12 +342,18 @@ class VerseFinder:
             first = p.matches[0].first
             before = " ".join(w.text for w in words[max(0, first - 25): first])
             announced = any(m.announced for m in p.matches)
-            if _last(_SUMMARY, before) > _last(_READING, before):
+            cue, summary = _last(_READING, before), _last(_SUMMARY, before)
+            # The verses that `_fill` added have no match of their own.
+            matched = [m.coverage for m in p.matches if m.coverage > 0]
+            if len(p.matches) == 1 and p.matches[0].need == NEED_NONE:
+                # Without a reference, a short verse is usually a quotation from memory.
+                p.is_reading = p.coverage >= STRONG and len(p.matches[0].pairs) >= LONG_VERSE
+            elif summary > cue:
                 p.is_reading = p.coverage >= REPEAT and len(p.matches) > 1
             elif indexes <= done:
-                p.is_reading = p.coverage >= REPEAT or announced and p.coverage >= STRONG
+                p.is_reading = p.coverage >= REPEAT or announced and p.coverage >= (PARTIAL if cue >= 0 else STRONG)
             elif announced or len(p.matches) > 1:
-                p.is_reading = p.coverage >= PARTIAL
+                p.is_reading = p.coverage >= PARTIAL or sum(matched) / len(matched) >= STRONG
             else:
                 p.is_reading = p.coverage >= STRONG
             if p.is_reading:

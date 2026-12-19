@@ -147,3 +147,18 @@ def test_licensed_bible_file_is_found(tmp_path, monkeypatch):
     assert load_bible("NIV").verses[0].ref == "John 11:35"
     with pytest.raises(FileNotFoundError):
         load_bible("esv")
+
+
+def test_short_quotation_without_a_reference_is_a_suggestion(finder):
+    """From a real sermon: 1 Timothy 6:8 from memory."""
+    text = " but if we have food and clothing we will be content with these "
+    passages, _ = finder.find(speak(FILLER + text + FILLER))
+    assert [(p.ref, p.is_reading) for p in passages] == [("1 Timothy 6:8", False)]
+
+
+def test_short_unclear_verses_do_not_hide_a_reading(finder):
+    """From a real sermon: the NIV words of verses 16 and 17 do not agree with the BSB."""
+    text = (" first thessalonians five verse 14 we talked about that let's keep reading make sure that no one pays back "
+            "wrong for wrong but always try to do what is good for the others and for everyone else rejoice always pray "
+            "continually give thanks in all circumstances for this is God's will for you in Christ Jesus ")
+    assert readings(finder, FILLER + text + FILLER) == ["1 Thessalonians 5:15-18"]

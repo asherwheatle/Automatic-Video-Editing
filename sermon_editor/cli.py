@@ -4,79 +4,62 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
-from dataclasses import asdict
+from collections.abc import Callable
 from pathlib import Path
 
-from .bible import load_bible
-from .captions import Caption, build_captions
-from .description import clock, describe as describe_video
-from .media import MediaError, extract_audio, load_wav, probe
-from .render import preview, render
+from . import pipeline
+from .description import clock
+from .jobs import Job, JobRunner, Progress
+from .media import MediaError
+from .render import preview
 from .titles import load_template
-from .transcribe import Word, transcribe
-from .trim import suggest_trim
-from .verses import VerseFinder
+
+
+def run_job(kind: str, work: Callable[[Progress], object]) -> Job:
+    """Run one job and show its progress. Ctrl+C cancels it."""
+    runner = JobRunner()
+    job = runner.add(kind, work)
+    live = sys.stderr.isatty()
+    try:
+        while not job.finished.wait(0.5):
+            if live:
+                left = job.remaining
+                note = "" if left is None else f", approximately {clock(left)} left"
+                print(f"\r{job.stage}: {job.fraction:.0%}{note}".ljust(70), end="", file=sys.stderr, flush=True)
+    except KeyboardInterrupt:
+        runner.cancel(job.id)
+        job.finished.wait(30)
+    if live:
+        print("\r" + " " * 70 + "\r", end="", file=sys.stderr)
+    if job.state == "cancelled":
+        raise SystemExit("Cancelled. The completed stages are saved.")
+    if job.state != "done":
+        raise SystemExit(f"Error: {job.error}")
+    return job
 
 
 def analyze(args: argparse.Namespace) -> None:
     src: Path = args.video
-    info = probe(src)
-    out = args.out or Path("work") / src.stem
-    out.mkdir(parents=True, exist_ok=True)
-    speech, original, text = out / "speech.wav", out / "original.wav", out / "transcript.json"
-    sound = out / "sound.flac"
-    steps = {}
-
-    # Each stage is saved. Use --fresh to ignore the saved results.
-    if args.fresh or not (speech.exists() and original.exists() and sound.exists()):
-        t = time.time()
-        extract_audio(src, speech, original, sound)
-        steps["sound"] = time.time() - t
-    if args.fresh or not text.exists():
-        t = time.time()
-        words, engine = transcribe(load_wav(speech), args.device, args.model)
-        text.write_text(json.dumps({"engine": engine, "words": [asdict(w) for w in words]}), "utf-8")
-        steps["transcript"] = time.time() - t
-    saved = json.loads(text.read_text("utf-8"))
-    words = [Word(**w) for w in saved["words"]]
-
+    out = args.out or pipeline.project_folder(src, Path("work"))
+    settings = pipeline.Settings(args.title or "", args.bible, args.device, args.model, args.fresh)
     t = time.time()
-    bible = load_bible(args.bible)
-    passages, mentions = VerseFinder(bible).find(words)
-    readings = [p for p in passages if p.is_reading]
-    captions = build_captions(readings, words)
-    start, end = suggest_trim(words, load_wav(original))
-    steps["verses"] = time.time() - t
+    file = run_job("analyze", lambda progress: pipeline.analyze(src, out, settings, progress)).result
+    project = json.loads(file.read_text("utf-8"))
 
-    def describe(p):
-        return {"ref": p.ref, "start": words[p.matches[0].first].start,
-                "end": words[p.matches[-1].last].end, "confidence": round(p.coverage, 2),
-                "needsReview": p.needs_review}
-
-    file = out / "project.json"
-    old = json.loads(file.read_text("utf-8")) if file.exists() else {}
-    project = {
-        "schemaVersion": 1,
-        "title": args.title or old.get("title", ""),
-        "source": {"path": str(src.resolve()), "duration": info.duration, "fps": info.fps,
-                   "sound": str(sound.resolve())},
-        "engine": saved["engine"], "bibleVersion": bible.name,
-        "trim": {"start": round(start, 2), "end": round(end, 2), "confirmed": False},
-        "passages": [describe(p) for p in readings],
-        "suggestions": [describe(p) for p in passages if not p.is_reading],
-        "mentions": [{"ref": m.ref, "time": words[m.word].start} for m in mentions],
-        "captions": [asdict(c) for c in captions],
-    }
-    file.write_text(json.dumps(project, indent=2, ensure_ascii=False), "utf-8")
-
-    print(f"Engine: {saved['engine']}. Bible: {bible.name}.")
-    print(f"Trim: {clock(start)} to {clock(end)} of {clock(info.duration)}")
+    print(f"Engine: {project['engine']}. Bible: {project['bibleVersion']}.")
+    trim = project["trim"]
+    print(f"Trim: {clock(trim['start'])} to {clock(trim['end'])} of {clock(project['source']['duration'])}")
     print("Readings:")
     for p in project["passages"]:
         print(f"  {clock(p['start'])}  {p['ref']:24}{p['confidence']:.2f}{'  check' if p['needsReview'] else ''}")
     print("Suggestions (no caption):", ", ".join(p["ref"] for p in project["suggestions"]) or "none")
-    print("Time:", ", ".join(f"{k} {v:.0f} s" for k, v in steps.items()))
+    quotation = project["quotation"]
+    print(f"Bible text: {quotation['verses']} verses, approximately {quotation['part']:.0%} of the spoken words")
+    if quotation["warning"]:
+        print("WARNING:", quotation["warning"])
+    print(f"Time: {time.time() - t:.0f} s")
     print("Project:", file)
 
 
@@ -87,23 +70,12 @@ def show_title(args: argparse.Namespace) -> None:
 
 
 def export(args: argparse.Namespace) -> None:
-    project = json.loads(args.project.read_text("utf-8"))
-    title = args.title or project.get("title", "")
-    template = None if args.sermon_only else load_template(title)
-    start = project["trim"]["start"] if args.start is None else args.start
-    end = project["trim"]["end"] if args.length is None else start + args.length
-    notes = args.output.with_suffix(".txt")
-    if notes.exists():
-        raise FileExistsError(f"The output file exists: {notes}")
-    sound = project["source"].get("sound")
     t = time.time()
-    offset = render(Path(project["source"]["path"]), args.output,
-                    [Caption(**c) for c in project["captions"] if c["end"] > start and c["start"] < end],
-                    start, end, template, Path(sound) if sound else None)
+    done = run_job("export", lambda progress: pipeline.export(
+        args.project, args.output, args.title or "", args.sermon_only, args.start, args.length, progress)).result
     took = time.time() - t
-    notes.write_text(describe_video(project, title, start, end, offset, template.credits if template else []), "utf-8")
-    print(f"{args.output}: {took:.0f} s, {(end - start) / took:.1f} times real speed")
-    print(f"{notes}: text for the video description")
+    print(f"{done.video}: {took:.0f} s, {done.length / took:.1f} times real speed")
+    print(f"{done.notes}: text for the video description")
 
 
 def main() -> None:

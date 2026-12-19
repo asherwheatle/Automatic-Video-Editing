@@ -14,6 +14,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 
 from .bible import Bible, Verse, tokens
+from .jobs import Progress
 from .references import Mention, find_mentions
 from .transcribe import Word
 
@@ -140,7 +141,7 @@ class VerseFinder:
                 if j < len(items):
                     yield i, (a, items[j])
 
-    def find(self, words: list[Word]) -> tuple[list[Passage], list[Mention]]:
+    def find(self, words: list[Word], progress: Progress | None = None) -> tuple[list[Passage], list[Mention]]:
         speech: list[str] = []
         owner: list[int] = []  # transcript word of each token
         for n, word in enumerate(words):
@@ -148,7 +149,7 @@ class VerseFinder:
                 speech.append(t)
                 owner.append(n)
         mentions = find_mentions([w.text for w in words])
-        accepted = self._select(self._candidates(speech, owner, mentions))
+        accepted = self._select(self._candidates(speech, owner, mentions, progress or Progress()))
         passages = self._passages(accepted, words)
         self._fill(passages, words, mentions)
         self._classify(passages, words)
@@ -156,7 +157,7 @@ class VerseFinder:
 
     # --- candidates -------------------------------------------------------------------------
 
-    def _candidates(self, speech, owner, mentions) -> list[Match]:
+    def _candidates(self, speech, owner, mentions, progress: Progress) -> list[Match]:
         hits: dict[int, list[int]] = defaultdict(list)
         for pos, pair in self._word_pairs(speech):
             for verse in self.index.get(pair, ()):
@@ -193,7 +194,9 @@ class VerseFinder:
 
         found = []
         spoken = [m.word for m in mentions]
-        for n, begin, end in windows:
+        for count, (n, begin, end) in enumerate(windows):
+            if count % 50 == 0:
+                progress.update(count / len(windows))
             match = self._match(n, speech, owner, begin, end)
             if match and match.coverage >= NEED_VERSE:
                 match.need = self._need(match, mentions, spoken)

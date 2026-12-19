@@ -12,8 +12,8 @@ from sermon_editor.titles import fit_title, load_template, part_ass
 
 def test_title_lines():
     assert fit_title("Grace") == (["Grace"], 124)
-    lines, _ = fit_title("Your Son or Daughter, Not a Servant")
-    assert lines == ["Your Son or Daughter,", "Not a Servant"]
+    lines, _ = fit_title("You're a Son or Daughter, Not a Servant")
+    assert lines == ["You're a Son or Daughter,", "Not a Servant"]
     long, size = fit_title("The Word Became Flesh and Made His Dwelling Among Us Full of Grace and Truth")
     assert len(long) == 2 and size < 92
 

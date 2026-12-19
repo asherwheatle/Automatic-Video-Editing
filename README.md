@@ -14,7 +14,7 @@ Install [uv](https://docs.astral.sh/uv/). Then run these commands in this folder
 
 ```
 uv sync --extra gpu        # with an NVIDIA card; otherwise: uv sync
-uv run --no-sync sermon-editor analyze "noneditvideos/12880001.MP4" --title "Your Son or Daughter, Not a Servant"
+uv run --no-sync sermon-editor analyze "noneditvideos/12880001.MP4" --title "You're a Son or Daughter, Not a Servant"
 uv run --no-sync sermon-editor preview work/12880001/project.json work/title.png
 uv run --no-sync sermon-editor export work/12880001/project.json work/result.mp4
 ```

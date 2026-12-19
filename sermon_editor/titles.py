@@ -57,7 +57,8 @@ def fit_title(title: str) -> tuple[list[str], int]:
     if size >= TITLE_ONE_LINE or not splits:
         lines = one
     else:
-        lines = min(splits, key=width)
+        # A line break after punctuation reads better, if the title does not become much smaller.
+        lines = min(splits, key=lambda two: width(two) * (0.8 if two[0][-1] in ",;:.?!-\u2013\u2014" else 1))
         size = int(min(TITLE_MAX, 100 * TITLE_WIDTH / width(lines)))
     if size < TITLE_MIN:
         raise ValueError("The title is too long for two lines. Use a shorter title.")

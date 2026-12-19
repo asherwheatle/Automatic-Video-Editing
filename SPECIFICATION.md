@@ -311,7 +311,7 @@ Outputs: the video, and a text file with the title, passages and credits for the
 {
   "schemaVersion": 1,
   "source": { "path": "D:/sermons/raw.mp4", "duration": 3317.3, "fps": "30000/1001" },
-  "title": "Your Son or Daughter, Not a Servant",
+  "title": "You're a Son or Daughter, Not a Servant",
   "bibleVersion": "BSB",
   "trim": { "start": 0.0, "end": 3317.3, "confirmed": false },
   "passages": [

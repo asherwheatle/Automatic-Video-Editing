@@ -406,6 +406,6 @@ Do Phase 0 first. If verse detection is not satisfactory, the review screen beco
 
 1. Find an NIV text file that you have the right to use. If you do not have one, use the BSB and paste the NIV text during the review.
 
-2. Supply three or more raw sermons with different pastors. They are necessary to test the verse detection correctly.
+2. Supply raw sermons from other pastors. The three new sermons have the same pastor.
 
-The results are in `docs/PHASE0.md` and `docs/PHASE1.md`.
+The results are in `docs/PHASE0.md`, `docs/PHASE1.md` and `docs/PHASE2.md`.

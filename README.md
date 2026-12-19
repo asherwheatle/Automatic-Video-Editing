@@ -1,11 +1,11 @@
 # Automatic-Video-Editing
 web app for automated sermon editing. 
 
-The full design is in [SPECIFICATION.md](SPECIFICATION.md). The test results are in [docs/PHASE0.md](docs/PHASE0.md) and [docs/PHASE1.md](docs/PHASE1.md).
+The full design is in [SPECIFICATION.md](SPECIFICATION.md). The test results are in [docs/PHASE0.md](docs/PHASE0.md), [docs/PHASE1.md](docs/PHASE1.md) and [docs/PHASE2.md](docs/PHASE2.md).
 
 ## Status
 
-Phase 1 is complete. The commands make a full video: intro with the title, trimmed sermon with verse captions, outro and music.
+Phase 2 is complete. The commands make a full video: intro with the title, trimmed sermon with verse captions, outro and music.
 There is no user interface yet.
 
 ## Use
@@ -19,7 +19,9 @@ uv run --no-sync sermon-editor preview work/12880001/project.json work/title.png
 uv run --no-sync sermon-editor export work/12880001/project.json work/result.mp4
 ```
 
-The first analysis downloads the speech model. For a short test export, add `--start 1705 --length 60`.
+The first analysis downloads the speech model.
+To stop a command, press Ctrl+C. Run `analyze` again to continue from the last completed stage.
+To do all the stages again, add `--fresh`. For a short test export, add `--start 1705 --length 60`.
 To export without the intro, outro and music, add `--sermon-only`.
 
 The export also makes a `.txt` file with the title, the passages with their times, and the credits.

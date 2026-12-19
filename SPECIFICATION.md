@@ -249,7 +249,7 @@ In the raw sample, the last speaker finishes at approximately 55 min. Then other
 
 ### 6.7 Intro and outro
 
-- Make a new intro of approximately 8 s and a new outro of approximately 7 s.
+- The new intro and outro are 8 s each. Both files are in `assets/template`.
 - Use the church name, the logo and the title in the intro.
 - Use the logo and "THANK YOU" in the outro.
 - Make the moving backgrounds one time. Save them as video files without text.
@@ -263,7 +263,9 @@ Do not use the Clipchamp stock animations.
 
 ### 6.8 Music
 
-- Use a CC0 or CC BY track. These licenses permit use in any editor and distribution with the application.
+- The track is "Inspired" by Kevin MacLeod (CC BY 4.0). The intro uses its first 8 s. The outro uses its last chord.
+- Adjust the music to -18 LUFS, a little less than the speech.
+- For a different track, use CC0 or CC BY. These licenses permit use in any editor and distribution with the application.
 - Record the source, license and download date in `assets/LICENSES.md`.
 - If the license is CC BY, add the credit to the description file.
 - Fade the music out before the sermon starts.
@@ -406,4 +408,4 @@ Do Phase 0 first. If verse detection is not satisfactory, the review screen beco
 
 2. Supply three or more raw sermons with different pastors. They are necessary to test the verse detection correctly.
 
-The Phase 0 results are in `docs/PHASE0.md`.
+The results are in `docs/PHASE0.md` and `docs/PHASE1.md`.

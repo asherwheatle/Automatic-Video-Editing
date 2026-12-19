@@ -20,6 +20,8 @@ LOUDNESS = "I=-16:TP=-3:LRA=11"
 STEREO = "aformat=sample_rates=48000:channel_layouts=stereo"
 CLEAN = (f"{STEREO},highpass=f=80,afftdn=nr=8:nf=-45,atrim=start=0.025,asetpts=PTS-STARTPTS,"
          "acompressor=threshold=-32dB:ratio=3:attack=15:release=250")
+# The loudnorm filter does not stop all peaks in its first seconds.
+LIMIT = "alimiter=limit=-3dB:attack=2:release=50:level=0:latency=1"
 FADE = 0.7
 MUSIC_LEVEL = -18.0     # LUFS. A little less than the speech.
 MUSIC_PEAK = -3.0
@@ -45,7 +47,7 @@ def sound_filter(src: Path, start: float, end: float) -> str:
     m = measure_loudness(src, start, end, CLEAN)
     return (f"{CLEAN},loudnorm={LOUDNESS}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
             f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
-            f":offset={m['target_offset']},aresample=48000"
+            f":offset={m['target_offset']},aresample=48000,{LIMIT}"
             f",afade=t=in:d={FADE},afade=t=out:st={end - start - FADE:.3f}:d={FADE}")
 
 

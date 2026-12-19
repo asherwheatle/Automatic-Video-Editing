@@ -50,12 +50,12 @@ def run_ffmpeg(args: list[str]) -> str:
 _FPS = {"29.97": "30000/1001", "23.98": "24000/1001", "59.94": "60000/1001"}
 
 
-def parse_probe(log: str) -> MediaInfo:
+def parse_probe(log: str, need_sound: bool = True) -> MediaInfo:
     duration = re.search(r"Duration: (\d+):(\d+):([\d.]+)", log)
     video = re.search(r"Stream #.*Video:.*?[ ,](\d{2,5})x(\d{2,5})[ ,\[].*?([\d.]+) fps", log)
     if not duration or not video:
         raise MediaError("The file has no readable video stream.")
-    if not re.search(r"Stream #.*Audio:", log):
+    if need_sound and not re.search(r"Stream #.*Audio:", log):
         raise MediaError("The file has no audio stream.")
     h, m, s = duration.groups()
     fps = video[3]
@@ -64,23 +64,30 @@ def parse_probe(log: str) -> MediaInfo:
     )
 
 
-def probe(path: Path) -> MediaInfo:
+def probe_video(path: Path) -> MediaInfo:
+    """Probe a file that can be without sound."""
+    return probe(path, need_sound=False)
+
+
+def probe(path: Path, need_sound: bool = True) -> MediaInfo:
     if not path.is_file():
         raise MediaError(f"File not found: {path}")
     proc = subprocess.run(
         [ffmpeg_exe(), "-hide_banner", "-nostdin", "-i", str(path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
-    return parse_probe(proc.stderr)
+    return parse_probe(proc.stderr, need_sound)
 
 
-def extract_audio(src: Path, speech: Path, original: Path) -> None:
-    """Read the source one time. Write levelled sound for the model and the original sound."""
+def extract_audio(src: Path, speech: Path, original: Path, full: Path) -> None:
+    """Read the source one time. Write levelled sound for the model, the original sound,
+    and a full-quality copy. The export measures the loudness of the copy, not of the large source."""
     pcm = ["-ac", "1", "-ar", str(SAMPLE_RATE), "-c:a", "pcm_s16le"]
     run_ffmpeg(
         ["-v", "error", "-y", "-i", str(src), "-filter_complex",
-         f"[0:a:0]asplit[a][b];[a]{SPEECH_FILTER}[s]",
-         "-map", "[s]", *pcm, str(speech), "-map", "[b]", *pcm, str(original)]
+         f"[0:a:0]asplit=3[a][b][c];[a]{SPEECH_FILTER}[s]",
+         "-map", "[s]", *pcm, str(speech), "-map", "[b]", *pcm, str(original),
+         "-map", "[c]", "-c:a", "flac", "-compression_level", "2", str(full)]
     )
 
 

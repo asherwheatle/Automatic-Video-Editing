@@ -65,8 +65,20 @@ def fit_title(title: str) -> tuple[list[str], int]:
     return lines, size
 
 
-def load_template(title: str, folder: Path = TEMPLATE_DIR) -> Template:
+def load_template(title: str, changes: dict | None = None, folder: Path = TEMPLATE_DIR) -> Template:
+    """`changes` comes from the settings of the user. An empty value keeps the supplied file or text."""
     data = json.loads((folder / "template.json").read_text("utf-8"))
+    given = {k: v for k, v in (changes or {}).items() if v}
+    data["church"] = given.get("church", data["church"])
+    data["logo"] = given.get("logo", data["logo"])
+    data["outro"]["text"] = given.get("closing", data["outro"]["text"])
+    for part in ("intro", "outro"):
+        data[part]["video"] = given.get(f"{part}Video", data[part]["video"])
+        data[part]["music"] = given.get(f"{part}Music", data[part]["music"])
+    if "introMusic" in given or "outroMusic" in given:
+        data["credits"] = []        # the supplied credit is for the supplied music
+    if "credits" in given:
+        data["credits"] = [given["credits"]]
     lines, size = fit_title(title)
     step = round(size * 1.12)
     middle = 745

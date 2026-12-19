@@ -21,7 +21,7 @@ for path in map(Path, sys.argv[1:]):
     project = json.loads(path.read_text("utf-8"))
     name = Path(project["source"]["path"]).stem
     truth = [dict(zip(("ref", "start", "end"), row)) for row in TRUTH[name]]
-    captions = project["captions"]
+    captions = sorted((c for p in project["passages"] for c in p["captions"]), key=lambda c: c["start"])
     found, missed, starts, ends = 0, [], [], []
     for t in truth:
         same = [c for c in captions if overlap(c, t) and verses(c["ref"]) & verses(t["ref"])]

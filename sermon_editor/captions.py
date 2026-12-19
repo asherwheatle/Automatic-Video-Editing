@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from .bible import tokens
+from .bible import Verse, tokens
 from .transcribe import Word
 from .verses import Passage
 
@@ -21,6 +21,7 @@ PAUSE = 5.0         # a longer pause hides the caption
 PAUSE_HOLD = 3.0    # time to hold the caption at a pause
 MIN_SHOW = 2.5
 MAX_LINES = 3
+SPOKEN_WORDS = 2.5  # words in one second, when the speech does not give the time
 
 # Values from the edited example, in a 1920x1080 picture.
 BOX = (93, 702, 1824, 1044)
@@ -115,29 +116,65 @@ def _label(passage: Passage, part: list[_Item]) -> str:
     return f"{v.book} {v.chapter}:{a}" + (f"-{b}" if b != a else "")
 
 
-def build_captions(passages: list[Passage], words: list[Word]) -> list[Caption]:
+def caption_passage(passage: Passage, words: list[Word]) -> list[Caption]:
     out: list[Caption] = []
-    for passage in passages:
-        for part in _parts(_items(passage, words)):
-            times = [i.time for i in part if i.time]
-            if not times:
-                continue
-            text = " ".join(i.word for i in part)
-            begin, last = times[0]
-            for start, end in [*times[1:], (float("inf"), 0.0)]:
-                if start - last > PAUSE:
-                    hold = AFTER if start == float("inf") else PAUSE_HOLD
-                    out.append(Caption(_label(passage, part), text, max(0.0, begin - BEFORE),
-                                       max(last + hold, begin - BEFORE + MIN_SHOW)))
-                    begin = start
-                last = max(last, end) if start != float("inf") else last
-    out.sort(key=lambda c: c.start)
-    # Two captions must not be on the screen together. Close small gaps between parts.
+    for part in _parts(_items(passage, words)):
+        times = [i.time for i in part if i.time]
+        if not times:
+            continue
+        text = " ".join(i.word for i in part)
+        begin, last = times[0]
+        for start, end in [*times[1:], (float("inf"), 0.0)]:
+            if start - last > PAUSE:
+                hold = AFTER if start == float("inf") else PAUSE_HOLD
+                out.append(Caption(_label(passage, part), text, max(0.0, begin - BEFORE),
+                                   max(last + hold, begin - BEFORE + MIN_SHOW)))
+                begin = start
+            last = max(last, end) if start != float("inf") else last
+    return arrange(out)
+
+
+def arrange(captions: list[Caption]) -> list[Caption]:
+    """Two captions must not be on the screen together. Close small gaps between parts."""
+    out = sorted(captions, key=lambda c: c.start)
     for n in range(len(out) - 1):
         a, b = out[n], out[n + 1]
         if a.end > b.start or b.start - a.end < 1.5:
             out[n] = replace(a, end=b.start)
     return [c for c in out if c.end - c.start > 0.5]
+
+
+def build_captions(passages: list[Passage], words: list[Word]) -> list[Caption]:
+    return arrange([c for p in passages for c in caption_passage(p, words)])
+
+
+def timed_captions(verses: list[Verse], start: float, end: float | None = None) -> list[Caption]:
+    """Captions for a typed reference. The speech does not give the times, so they are estimates."""
+    items = [_Item(word, v.number, None) for v in verses for word in v.text.split()]
+    parts = _parts(items)
+    length = end - start if end and end - start >= MIN_SHOW * len(parts) else \
+        max(MIN_SHOW * len(parts), len(items) / SPOKEN_WORDS)
+    out, at = [], start
+    for part in parts:
+        a, b = part[0].verse, part[-1].verse
+        stop = at + length * len(part) / len(items)
+        out.append(Caption(f"{verses[0].book} {verses[0].chapter}:{a}" + (f"-{b}" if b != a else ""),
+                           " ".join(i.word for i in part), round(at, 2), round(stop, 2)))
+        at = stop
+    return out
+
+
+def split_long(caption: Caption) -> list[Caption]:
+    """Divide a text that the user made too long for the box."""
+    if len(wrap(caption.text)) <= MAX_LINES:
+        return [caption]
+    parts = _parts([_Item(word, 0, None) for word in caption.text.split()])
+    total, at, out = sum(len(p) for p in parts), caption.start, []
+    for part in parts:
+        stop = at + (caption.end - caption.start) * len(part) / total
+        out.append(replace(caption, text=" ".join(i.word for i in part), start=at, end=stop))
+        at = stop
+    return out
 
 
 def ass_time(seconds: float) -> str:

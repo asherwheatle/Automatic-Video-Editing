@@ -7,6 +7,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 
 from . import pipeline
@@ -14,6 +15,7 @@ from .description import clock
 from .jobs import Job, JobRunner, Progress
 from .media import MediaError
 from .render import preview
+from .settings import data_dir, load_settings
 from .titles import load_template
 
 
@@ -40,9 +42,15 @@ def run_job(kind: str, work: Callable[[Progress], object]) -> Job:
     return job
 
 
+def start(args: argparse.Namespace) -> None:
+    from .server import serve
+
+    serve(args.port, not args.no_browser)
+
+
 def analyze(args: argparse.Namespace) -> None:
     src: Path = args.video
-    out = args.out or pipeline.project_folder(src, Path("work"))
+    out = args.out or pipeline.project_folder(src, data_dir())
     settings = pipeline.Settings(args.title or "", args.bible, args.device, args.model, args.fresh)
     t = time.time()
     file = run_job("analyze", lambda progress: pipeline.analyze(src, out, settings, progress)).result
@@ -65,14 +73,15 @@ def analyze(args: argparse.Namespace) -> None:
 
 def show_title(args: argparse.Namespace) -> None:
     project = json.loads(args.project.read_text("utf-8"))
-    preview(args.output, load_template(args.title or project.get("title", "")))
+    preview(args.output, load_template(args.title or project.get("title", ""), asdict(load_settings())))
     print(args.output)
 
 
 def export(args: argparse.Namespace) -> None:
     t = time.time()
     done = run_job("export", lambda progress: pipeline.export(
-        args.project, args.output, args.title or "", args.sermon_only, args.start, args.length, progress)).result
+        args.project, args.output, args.title or "", args.sermon_only, args.start, args.length, progress,
+        load_settings())).result
     took = time.time() - t
     print(f"{done.video}: {took:.0f} s, {done.length / took:.1f} times real speed")
     print(f"{done.notes}: text for the video description")
@@ -80,7 +89,12 @@ def export(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="sermon-editor")
-    commands = parser.add_subparsers(required=True)
+    parser.set_defaults(run=start, port=8765, no_browser=False)
+    commands = parser.add_subparsers()
+    w = commands.add_parser("start", help="open the application in the browser (the default)")
+    w.add_argument("--port", type=int, default=8765)
+    w.add_argument("--no-browser", action="store_true")
+    w.set_defaults(run=start)
     a = commands.add_parser("analyze", help="find the trim points and the verses")
     a.add_argument("video", type=Path)
     a.add_argument("--title", help="sermon title for the intro")

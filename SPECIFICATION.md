@@ -74,7 +74,7 @@ Important results:
 ## 4. User procedure
 
 1. Start the application. The browser opens the start page.
-2. Click **Select video**. Select the raw file.
+2. Click **Choose video**. Select the raw file.
 3. Type the sermon title.
 4. Select the Bible version.
 5. Click **Analyze**. The application shows the progress.
@@ -86,15 +86,15 @@ Important results:
 ## 5. Architecture
 
 ```
-Browser (React)  <--HTTP, WebSocket-->  Local server (FastAPI)
-                                          |-- Job runner (one job at a time)
-                                          |     probe > proxy + audio > transcribe
-                                          |     > find verses > find trim points
-                                          |     > REVIEW > render
-                                          |-- FFmpeg
-                                          |-- Speech model (faster-whisper)
-                                          |-- Bible text (SQLite)
-                                          `-- Project folder (JSON + small files)
+Browser (React)  <--HTTP-->  Local server (FastAPI)
+                               |-- Job runner (one job at a time)
+                               |     probe > proxy + audio > transcribe
+                               |     > find verses > find trim points
+                               |     > REVIEW > render
+                               |-- FFmpeg
+                               |-- Speech model (faster-whisper)
+                               |-- Bible text (text files)
+                               `-- Project folder (JSON + small files)
 ```
 
 | Part | Selection | Reason |
@@ -114,7 +114,7 @@ Browser (React)  <--HTTP, WebSocket-->  Local server (FastAPI)
 - Never change or delete the raw file.
 - Make a 480p proxy video for the preview.
 - Bind the server to `127.0.0.1` only.
-- Examine the `Host` header and a session token on each request. This prevents access from other websites.
+- Examine the `Host` header, the `Origin` header and a session token on each request. This prevents access from other websites.
 - Download the speech model one time. After that, the application operates offline.
 - Save the result of each stage. If the application stops, continue from the last completed stage.
 
@@ -309,40 +309,45 @@ Outputs: the video, and a text file with the title, passages and credits for the
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "revision": 4,
   "source": { "path": "D:/sermons/raw.mp4", "duration": 3317.3, "fps": "30000/1001" },
   "title": "You're a Son or Daughter, Not a Servant",
   "bibleVersion": "BSB",
   "trim": { "start": 0.0, "end": 3317.3, "confirmed": false },
   "passages": [
     {
-      "id": "p1",
-      "reference": { "book": "JHN", "chapter": 1, "verseStart": 14, "verseEnd": 17 },
-      "confidence": 0.82,
-      "needsReview": false,
-      "captions": [
-        { "verses": "14", "text": "...", "start": 247.0, "end": 262.0 }
-      ]
+      "id": "p1", "ref": "John 1:14-17", "start": 247.0, "end": 290.0,
+      "confidence": 0.82, "needsReview": false,
+      "captions": [{ "ref": "John 1:14", "text": "...", "start": 247.0, "end": 262.0 }]
     }
-  ]
+  ],
+  "suggestions": [],
+  "mentions": [{ "ref": "Romans 8:15", "time": 1200.0 }]
 }
 ```
 
+`suggestions` has the same format as `passages`. The server increases `revision` at each save. It refuses changes from a page that has an old revision.
 All times are in seconds from the start of the raw file. The numbers in this sample are not measured results.
 
 ## 8. Local API
 
 | Method | Path | Function |
 |---|---|---|
+| GET | `/api/projects` | List the projects |
 | POST | `/api/projects` | Open the file dialog and make a project |
-| GET | `/api/projects/{id}` | Read the project |
-| PATCH | `/api/projects/{id}` | Save changes |
+| GET, PATCH, DELETE | `/api/projects/{id}` | Read, change or remove the project |
 | POST | `/api/projects/{id}/analyze` | Start the analysis |
 | POST | `/api/projects/{id}/export` | Start the export |
+| GET | `/api/projects/{id}/preview` | Play the preview (with HTTP range requests) |
+| GET | `/api/projects/{id}/transcript` | Read the words and the sound levels |
+| GET | `/api/projects/{id}/captions?ref=` | Make captions for a typed reference |
+| GET | `/api/jobs/{id}` | Read the progress. The browser asks each 0.8 seconds. |
 | POST | `/api/jobs/{id}/cancel` | Stop a job |
-| GET | `/api/projects/{id}/proxy` | Play the preview (with HTTP range requests) |
-| GET | `/api/bible/{version}/{reference}` | Read Bible text |
-| WS | `/api/jobs/{id}/events` | Send progress |
+| POST | `/api/jobs/{id}/reveal` | Show the exported video in its folder |
+| POST | `/api/pick/{kind}` | Open the file dialog for a setting |
+| GET | `/api/title.png?title=` | Draw the intro |
+| GET, PATCH | `/api/settings` | Read or change the settings |
 
 ## 9. Tests
 

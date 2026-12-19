@@ -73,7 +73,7 @@ export function Export({ projectId, doc, toCheck, warning, job, save, onJob, onC
             </li>
             <li className={toCheck ? "todo" : "ok"}>
               {toCheck ? `${toCheck} ${toCheck === 1 ? "verse is" : "verses are"} not checked` : `${doc.passages.length} Bible passages are shown`}
-              {toCheck > 0 && <button onClick={onClose}>Check them</button>}
+              {toCheck > 0 && <button onClick={onClose}>Check now</button>}
             </li>
           </ul>
           {warning && <p className="warning">{warning}</p>}

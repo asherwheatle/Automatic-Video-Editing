@@ -1,2 +1,8 @@
 noneditvideos/
 examplevideos/
+.venv/
+__pycache__/
+.pytest_cache/
+work/
+# Licensed Bible text (for example the NIV) must not go into the repository
+data/bibles/private/

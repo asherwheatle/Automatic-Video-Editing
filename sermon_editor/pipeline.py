@@ -10,21 +10,25 @@ import json
 import os
 import re
 import shutil
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .bible import load_bible
-from .captions import Caption, build_captions
+from .captions import Caption, arrange, caption_passage, split_long
 from .description import describe
 from .jobs import Progress
-from .media import MediaError, extract_audio, load_wav, probe
+from .media import MediaError, MediaInfo, extract_audio, load_wav, make_preview, probe
 from .quotation import check_quotation
 from .render import render
+from .settings import UserSettings
 from .titles import load_template
 from .transcribe import Word, transcribe
 from .trim import suggest_trim
 from .verses import Passage, VerseFinder
 
+SCHEMA = 2
 BYTES_PER_SECOND = 1_300_000    # largest rate of the exported video
 
 
@@ -76,6 +80,7 @@ class Settings:
     device: str = "auto"
     model: str | None = None
     fresh: bool = False     # ignore the saved stages
+    preview: bool = False   # also make the small copy for the review screen
 
 
 class Stages:
@@ -97,21 +102,54 @@ class Stages:
         save_json(self._file, self._done)
 
 
+def all_captions(project: dict) -> list[Caption]:
+    """The captions of all passages, ready for the export."""
+    given = [Caption(c["ref"], c["text"], c["start"], c["end"])
+             for p in project["passages"] for c in p["captions"] if c["text"].strip()]
+    return arrange([part for c in given for part in split_long(c)])
+
+
 def analyze(src: Path, out: Path, settings: Settings = Settings(), progress: Progress | None = None) -> Path:
     """Make or update `project.json` in the folder `out` and return its path."""
     progress = progress or Progress()
     info = probe(src)
     out.mkdir(parents=True, exist_ok=True)
+    stages = Stages(out, settings.fresh)
+    source = _source_key(src)
+    have_preview = not settings.preview or stages.ready("preview", source, out / "preview.mp4")
+    beside = progress.beside()
+    with ThreadPoolExecutor(1) as pool:
+        small = None
+        if not have_preview:
+            stages.begin("preview")
+            small = pool.submit(make_preview, src, out / "preview.mp4", beside)
+        try:
+            file = _analyze(src, out, settings, progress, stages, info, source, not have_preview)
+            if small:
+                progress.start("preview")
+                while not small.done():
+                    progress.update(beside.part)
+                    try:
+                        small.result(0.5)
+                    except TimeoutError:
+                        pass
+                small.result()
+                stages.finish("preview", source)
+        except BaseException:
+            progress.cancel()       # also stop the preview
+            raise
+    return file
+
+
+def _analyze(src: Path, out: Path, settings: Settings, progress: Progress, stages: Stages, info: MediaInfo,
+             source: list, need_preview: bool) -> Path:
     speech, original, sound = out / "speech.wav", out / "original.wav", out / "sound.flac"
     text, file = out / "transcript.json", out / "project.json"
-
-    source = _source_key(src)
     heard = [*source, settings.device, settings.model]
-    stages = Stages(out, settings.fresh)
     have_sound = stages.ready("sound", source, speech, original, sound)
     have_text = have_sound and stages.ready("transcript", heard, text)
-    progress.plan({**({} if have_sound else {"sound": 15}),
-                   **({} if have_text else {"transcript": 100}), "verses": 15})
+    progress.plan({**({} if have_sound else {"sound": 15}), **({} if have_text else {"transcript": 100}),
+                   "verses": 15, **({"preview": 120} if need_preview else {})})
 
     if not have_sound:
         progress.start("sound")
@@ -131,12 +169,13 @@ def analyze(src: Path, out: Path, settings: Settings = Settings(), progress: Pro
     words = [Word(**w) for w in saved["words"]]
     bible = load_bible(settings.bible)
     passages, mentions = VerseFinder(bible).find(words, progress)
-    readings = [p for p in passages if p.is_reading]
-    captions = [asdict(c) for c in build_captions(readings, words)]
     start, end = suggest_trim(words, load_wav(original))
 
     def entry(p: Passage) -> dict:
-        return {"ref": p.ref, "start": words[p.matches[0].first].start,
+        return {"id": uuid.uuid4().hex[:8],
+                "captions": [{"ref": c.ref, "text": c.text, "start": round(c.start, 2), "end": round(c.end, 2)}
+                             for c in caption_passage(p, words)],
+                "ref": p.ref, "start": words[p.matches[0].first].start,
                 "end": words[p.matches[-1].last].end, "confidence": round(p.coverage, 2),
                 "needsReview": p.needs_review}
 
@@ -145,22 +184,31 @@ def analyze(src: Path, out: Path, settings: Settings = Settings(), progress: Pro
     if old.get("trim", {}).get("confirmed") and old.get("source", {}).get("path") == source[0]:
         trim = old["trim"]      # the user selected these points
     project = {
-        "schemaVersion": 1,
+        "schemaVersion": SCHEMA,
+        "revision": old.get("revision", 0) + 1,
         "title": settings.title or old.get("title", ""),
         "source": {"path": source[0], "duration": info.duration, "fps": info.fps,
                    "sound": str(sound.resolve())},
         "engine": saved["engine"], "bibleVersion": bible.name,
         "trim": trim,
-        "passages": [entry(p) for p in readings],
+        "passages": [entry(p) for p in passages if p.is_reading],
         "suggestions": [entry(p) for p in passages if not p.is_reading],
         "mentions": [{"ref": m.ref, "time": words[m.word].start} for m in mentions],
-        "captions": captions,
-        "quotation": check_quotation(
-            captions, sum(trim["start"] <= w.start <= trim["end"] for w in words), bible.name),
     }
+    project["quotation"] = quotation(project, words)
     progress.check()
     save_json(file, project)
     return file
+
+
+def quotation(project: dict, words: list[Word]) -> dict:
+    trim = project["trim"]
+    return check_quotation([asdict(c) for c in all_captions(project)],
+                           sum(trim["start"] <= w.start <= trim["end"] for w in words), project["bibleVersion"])
+
+
+def load_words(folder: Path) -> list[Word]:
+    return [Word(**w) for w in load_json(folder / "transcript.json").get("words", [])]
 
 
 @dataclass(frozen=True)
@@ -172,11 +220,13 @@ class Exported:
 
 def export(project_file: Path, output: Path, title: str = "", sermon_only: bool = False,
            start: float | None = None, length: float | None = None,
-           progress: Progress | None = None) -> Exported:
+           progress: Progress | None = None, user: UserSettings = UserSettings()) -> Exported:
     """Make the video and the text for its description. `start` and `length` are for a test export."""
     project = json.loads(project_file.read_text("utf-8"))
+    if project.get("schemaVersion") != SCHEMA:
+        raise ValueError("The project is from an earlier version. Analyze the video again.")
     title = title or project.get("title", "")
-    template = None if sermon_only else load_template(title)
+    template = None if sermon_only else load_template(title, asdict(user))
     begin = project["trim"]["start"] if start is None else start
     end = project["trim"]["end"] if length is None else begin + length
     notes = output.with_suffix(".txt")
@@ -185,7 +235,7 @@ def export(project_file: Path, output: Path, title: str = "", sermon_only: bool 
     need_space(output.parent, (end - begin) * BYTES_PER_SECOND)
     sound = project["source"].get("sound")
     offset = render(Path(project["source"]["path"]), output,
-                    [Caption(**c) for c in project["captions"] if c["end"] > begin and c["start"] < end],
-                    begin, end, template, Path(sound) if sound else None, progress)
+                    [c for c in all_captions(project) if c.end > begin and c.start < end],
+                    begin, end, template, Path(sound) if sound else None, progress, user.noiseReduction)
     notes.write_text(describe(project, title, begin, end, offset, template.credits if template else []), "utf-8")
     return Exported(output, notes, end - begin)

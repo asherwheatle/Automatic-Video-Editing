@@ -4,17 +4,22 @@ version = "0.0.1"
 description = "Local, free automatic editor for sermon videos"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "fastapi>=0.168.3",
     "faster-whisper>=1.2",
     "imageio-ffmpeg>=0.6",
     "numpy>=2",
     "pillow>=13.0.0",
+    "uvicorn>=0.58.0",
 ]
 
 [project.optional-dependencies]
 gpu = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9"]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "httpx>=0.29.0",
+    "pytest",
+]
 
 [project.scripts]
 sermon-editor = "sermon_editor.cli:main"

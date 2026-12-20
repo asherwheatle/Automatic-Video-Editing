@@ -18,8 +18,8 @@ from .titles import Part, Template, part_ass
 LOUDNESS = "I=-16:TP=-3:LRA=11"
 # The noise filter delays the sound by 25 ms. The atrim filter removes the delay.
 STEREO = "aformat=sample_rates=48000:channel_layouts=stereo"
-CLEAN = (f"{STEREO},highpass=f=80,afftdn=nr=8:nf=-45,atrim=start=0.025,asetpts=PTS-STARTPTS,"
-         "acompressor=threshold=-32dB:ratio=3:attack=15:release=250")
+DENOISE = "afftdn=nr=8:nf=-45,atrim=start=0.025,asetpts=PTS-STARTPTS"
+COMPRESS = "acompressor=threshold=-32dB:ratio=3:attack=15:release=250"
 FADE = 0.7
 MUSIC_LEVEL = -18.0     # LUFS. A little less than the speech.
 MUSIC_PEAK = -3.0
@@ -43,10 +43,12 @@ def measure_loudness(src: Path, start: float, end: float, filters: str = "",
     return json.loads(found[0])
 
 
-def sound_filter(src: Path, start: float, end: float, progress: Progress | None = None) -> str:
+def sound_filter(src: Path, start: float, end: float, progress: Progress | None = None,
+                 denoise: bool = True) -> str:
     """`src` can be the saved copy of the sound. It has the same times as the video."""
-    m = measure_loudness(src, start, end, CLEAN, progress)
-    return (f"{CLEAN},loudnorm={LOUDNESS}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
+    clean = ",".join([STEREO, "highpass=f=80", *([DENOISE] if denoise else []), COMPRESS])
+    m = measure_loudness(src, start, end, clean, progress)
+    return (f"{clean},loudnorm={LOUDNESS}:measured_I={m['input_i']}:measured_TP={m['input_tp']}"
             f":measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}"
             f":offset={m['target_offset']},aresample=48000"
             f",afade=t=in:d={FADE},afade=t=out:st={end - start - FADE:.3f}:d={FADE}")
@@ -114,7 +116,7 @@ def preview(dst: Path, template: Template) -> None:
 
 def render(src: Path, dst: Path, captions: list[Caption], start: float, end: float,
            template: Template | None = None, sound: Path | None = None,
-           progress: Progress | None = None) -> float:
+           progress: Progress | None = None, denoise: bool = True) -> float:
     """Write `dst` and return the time at which the sermon starts in it.
 
     The source file is only read. Without a template there is no intro and no outro.
@@ -132,7 +134,7 @@ def render(src: Path, dst: Path, captions: list[Caption], start: float, end: flo
     progress = progress or Progress()
     progress.plan({"loudness": 15, "video": 85})
     progress.start("loudness")
-    voice = sound_filter(sound if sound and sound.is_file() else src, start, start + length, progress)
+    voice = sound_filter(sound if sound and sound.is_file() else src, start, start + length, progress, denoise)
     files = {"captions.ass": to_ass(captions, start)}
     inputs = ["-ss", f"{start:.3f}", "-t", f"{length:.6f}", "-i", str(src.resolve())]
     graph = [f"[0:v:0]{FIT},fps={info.fps},ass=captions.ass:fontsdir=fonts,"

@@ -38,6 +38,13 @@ class Progress:
         if self._stop.is_set():
             raise Cancelled("The job was cancelled.")
 
+    def beside(self) -> Progress:
+        """Progress for work at the same time as the main stage. It stops together with this job."""
+        other = Progress(report=lambda _, part: setattr(other, "part", part))
+        other.plan({"": 1.0})
+        other._stop, other.part = self._stop, 0.0
+        return other
+
     def start(self, stage: str) -> None:
         self._stage = stage
         self.update(0.0)

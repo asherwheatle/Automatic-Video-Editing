@@ -75,6 +75,43 @@ class Bible:
         return {t: max(0.05, math.log(len(self.verses) / c) / top) for t, c in count.items()}
 
 
+_REFERENCE = re.compile(r"^\s*([1-3]?\s*[A-Za-z][A-Za-z ]*?)\.?\s*(\d+)\s*[:.]\s*(\d+)(?:\s*[-\u2013]\s*(\d+))?\s*$")
+
+
+# Usual short names that are not the first letters of one book only.
+_SHORT = {"psalms": "psalm", "songofsongs": "songofsolomon", "jn": "john", "jhn": "john", "jo": "john",
+          "mt": "matthew", "mk": "mark", "mrk": "mark", "lk": "luke", "rm": "romans", "jas": "james", "jms": "james",
+          "phil": "philippians", "php": "philippians", "phlm": "philemon", "gn": "genesis", "dt": "deuteronomy",
+          "jdg": "judges", "jud": "jude", "ezk": "ezekiel", "hb": "hebrews", "rv": "revelation", "pt": "peter",
+          "tm": "timothy", "cr": "chronicles", "sm": "samuel", "kgs": "kings", "ths": "thessalonians"}
+
+
+def find_verses(bible: Bible, reference: str) -> list[Verse]:
+    """Read a reference that a person typed, such as `1 cor 10:23-24`."""
+    m = _REFERENCE.match(reference)
+    if not m:
+        raise ValueError("Type a reference such as John 3:16 or John 3:16-18.")
+    typed = re.sub(r"\s+", "", m[1]).lower()
+    digit, name = re.match(r"([1-3]?)(.*)", typed).groups()
+    typed = digit + _SHORT.get(name, name)
+    names = {re.sub(r"\s+", "", b).lower(): b for b in bible.books}
+    books = [names[typed]] if typed in names else [b for n, b in names.items() if n.startswith(typed)]
+    if len(books) != 1:
+        raise ValueError(f"{m[1].strip()} is not a book of the Bible." if not books else
+                         f"{m[1].strip()} can be {' or '.join(books[:3])}. Type more letters.")
+    first, last = int(m[3]), int(m[4] or m[3])
+    if not first <= last < first + 60:
+        raise ValueError("The last verse must be after the first verse.")
+    verses = [bible.by_ref.get((books[0], int(m[2]), n)) for n in range(first, last + 1)]
+    if None in verses:
+        raise ValueError(f"{books[0]} {m[2]}:{first + verses.index(None)} is not in the {bible.name}.")
+    return verses
+
+
+def bible_versions() -> list[str]:
+    return sorted({p.stem.upper() for folder in (DATA, DATA / "private") for p in folder.glob("*.txt")})
+
+
 def load_bible(version: str = "bsb") -> Bible:
     for path in (DATA / "private" / f"{version.lower()}.txt", DATA / f"{version.lower()}.txt"):
         if path.is_file():

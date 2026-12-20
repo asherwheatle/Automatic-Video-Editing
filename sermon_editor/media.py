@@ -111,6 +111,19 @@ def extract_audio(src: Path, speech: Path, original: Path, full: Path,
         progress, probe(src).duration)
 
 
+def make_preview(src: Path, dst: Path, progress: Progress | None = None) -> None:
+    """A small copy for the browser. Many cameras write sound that a browser cannot play."""
+    args = ["-i", str(src), "-map", "0:v:0", "-map", "0:a:0",
+            "-vf", "fps=15,scale=-2:480:flags=fast_bilinear", "-c:v", "libx264", "-preset", "ultrafast",
+            "-crf", "28", "-g", "30", "-pix_fmt", "yuv420p", "-af", SPEECH_FILTER,
+            "-c:a", "aac", "-b:a", "96k", "-ac", "1", "-ar", "48000", "-movflags", "+faststart", str(dst)]
+    seconds = probe(src).duration
+    try:
+        run_ffmpeg(["-v", "error", "-y", "-hwaccel", "auto", *args], progress, seconds)
+    except MediaError:      # a driver problem must not stop the analysis
+        run_ffmpeg(["-v", "error", "-y", *args], progress, seconds)
+
+
 def load_wav(path: Path) -> np.ndarray:
     with wave.open(str(path)) as w:
         data = np.frombuffer(w.readframes(w.getnframes()), np.int16)

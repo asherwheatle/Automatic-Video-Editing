@@ -63,7 +63,7 @@ def recording(tmp_path, monkeypatch):
     words = [Word(w, 5 + n * 0.4, 5.3 + n * 0.4, 0.9) for n, w in enumerate(text.split())]
     calls = []
 
-    def fake(audio, device, model, progress):
+    def fake(audio, device, model, progress, get_model=None):
         calls.append(1)
         progress.update(0.5)
         return words, "fake"

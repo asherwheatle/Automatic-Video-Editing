@@ -7,3 +7,5 @@ work/
 # Licensed Bible text (for example the NIV) must not go into the repository
 data/bibles/private/
 web/node_modules/
+dist/
+build/

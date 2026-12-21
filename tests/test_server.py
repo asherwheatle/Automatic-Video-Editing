@@ -127,3 +127,15 @@ def test_timed_and_long_captions():
 @pytest.mark.parametrize("title,name", [("A/B: C?", "AB C"), ("...", "Sermon"), ("con", "con_"), ("It's", "It's")])
 def test_file_names(title, name):
     assert server.safe_name(title) == name
+
+
+def test_system_and_quit(tmp_path, monkeypatch):
+    monkeypatch.setenv("SERMON_EDITOR_DATA", str(tmp_path))
+    stopped = []
+    app = server.create_app(TOKEN, on_quit=lambda: stopped.append(1))
+    with TestClient(app, base_url="http://127.0.0.1:8765", cookies={server.COOKIE: TOKEN}) as c:
+        info = c.get("/api/system").json()
+        assert info["gpu"] in ("none", "available", "ready") and info["dataFolder"] == str(tmp_path)
+        assert c.post("/api/quit").status_code == 200
+        time.sleep(0.6)
+        assert stopped == [1]

@@ -108,12 +108,44 @@ def find_verses(bible: Bible, reference: str) -> list[Verse]:
     return verses
 
 
+def _folders() -> list[Path]:
+    """Bible files that the user added come first. They can replace a supplied version."""
+    from .settings import data_dir
+
+    return [data_dir() / "bibles", DATA / "private", DATA]
+
+
 def bible_versions() -> list[str]:
-    return sorted({p.stem.upper() for folder in (DATA, DATA / "private") for p in folder.glob("*.txt")})
+    return sorted({p.stem.upper() for folder in _folders() for p in folder.glob("*.txt")})
 
 
 def load_bible(version: str = "bsb") -> Bible:
-    for path in (DATA / "private" / f"{version.lower()}.txt", DATA / f"{version.lower()}.txt"):
-        if path.is_file():
+    for folder in _folders():
+        if (path := folder / f"{version.lower()}.txt").is_file():
             return Bible.load(path)
-    raise FileNotFoundError(f"No Bible file for {version}. Put {version.lower()}.txt in {DATA / 'private'}")
+    raise FileNotFoundError(f"There is no Bible file for {version.upper()}. Add it in Settings.")
+
+
+def add_bible(src: Path, version: str) -> Bible:
+    """Copy a Bible file that the user selected. Reject a file in an incorrect format."""
+    version = version.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{2,10}", version):
+        raise ValueError("Type a short name for the version, for example NIV.")
+    try:
+        bible = Bible.load(src)
+    except (ValueError, UnicodeDecodeError):
+        bible = None
+    supplied = Bible.load(DATA / "bsb.txt")
+    if bible is None or len(bible.verses) < 1000:
+        raise ValueError("This file is not a Bible in the correct format. Each line must have the reference, "
+                         "a tab and the text, for example: John 3:16<TAB>For God so loved the world...")
+    unknown = sorted({v.book for v in bible.verses} - set(supplied.books))
+    if unknown:
+        raise ValueError(f"Unknown book names: {', '.join(unknown[:5])}. Use the same names as the "
+                         f"supplied Bible, for example {', '.join(supplied.books[:3])}.")
+    from .settings import data_dir
+
+    folder = data_dir() / "bibles"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{version.lower()}.txt").write_bytes(src.read_bytes())
+    return bible

@@ -105,7 +105,7 @@ Browser (React)  <--HTTP-->  Local server (FastAPI)
 | Video | FFmpeg | It is free. It does all the video and sound tasks. |
 | Captions | ASS subtitles through libass | It gives exact positions, boxes and fades. |
 | Storage | One folder for each project | No database server is necessary. |
-| Installation | PyInstaller and an installer | The user does not install Python or FFmpeg. |
+| Installation | PyInstaller, Inno Setup (Windows), disk image (macOS) | The user does not install Python or FFmpeg. |
 
 ### 5.1 Rules for local operation
 
@@ -122,15 +122,24 @@ Browser (React)  <--HTTP-->  Local server (FastAPI)
 
 | Item | Minimum | Recommended |
 |---|---|---|
+| System | Windows 10 (64-bit), or macOS 12 on Apple silicon | Windows 11 |
 | Memory | 8 GB | 16 GB |
-| Processor | 4 cores | 8 cores |
-| GPU | Not necessary | NVIDIA, 6 GB or more |
-| Free disk space | 15 GB | 30 GB |
+| Processor | 4 threads | 8 threads or more |
+| GPU | Not necessary | NVIDIA with 6 GB or more (Windows) |
+| Free disk space | 10 GB | 30 GB |
 
-These values are initial estimates. Confirm them in Phase 0.
+Measured times for a 55-minute sermon (Phase 4):
 
-At startup, the application finds the available hardware. It selects the speech model and the video encoder.
-If the GPU fails, it uses the CPU.
+| Computer | Analysis | Export |
+|---|---|---|
+| NVIDIA RTX 5060, 16 threads | 1 to 2 min | 11 to 14 min |
+| No GPU, 16 threads | 7 min | 11 to 14 min |
+| No GPU, 4 threads | 17 min | approximately 30 min (estimate from a 2-minute export) |
+
+The application uses the same speech model with and without a GPU. It finds the same verses.
+The installer does not include the speech model (1.6 GB). The first analysis downloads it.
+On Windows, the NVIDIA libraries (0.6 GB) are an option in **Settings**. Without them, the application uses the processor.
+If the GPU fails, it uses the processor.
 
 ## 6. Functions
 
@@ -403,9 +412,9 @@ Do Phase 0 first. If verse detection is not satisfactory, the review screen beco
 | GPU encoder failure | The export stops | Use the CPU encoder by default. |
 | Quiet or unclear sound | Missed verses | Adjust the sound first. Use a better model. Recommend a direct microphone feed. |
 | Different Bible version | Caption and speech disagree | Select the version for each project. Mark weak matches. |
-| Slow computer | Long analysis or export | Select a smaller model. Run the job in the background. |
+| Slow computer | Long analysis or export | Show the remaining time. Run the job in the background. A smaller model is possible, but it finds fewer verses. |
 | Unsigned installer | Windows or macOS shows a warning | Give instructions. A signing certificate usually costs money. |
-| Component licenses | Distribution problems | Examine the FFmpeg build license and all other licenses before release. |
+| Component licenses | Distribution problems | The build writes THIRD-PARTY-NOTICES.txt. FFmpeg is GPL 3: the notices include its license and its source location. |
 
 ## 12. Open items for the user
 
@@ -413,4 +422,4 @@ Do Phase 0 first. If verse detection is not satisfactory, the review screen beco
 
 2. Supply raw sermons from other pastors. The three new sermons have the same pastor.
 
-The results are in `docs/PHASE0.md`, `docs/PHASE1.md` and `docs/PHASE2.md`.
+The results are in `docs/PHASE0.md` to `docs/PHASE4.md`.

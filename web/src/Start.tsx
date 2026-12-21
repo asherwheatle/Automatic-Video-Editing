@@ -34,17 +34,37 @@ export function Start() {
     setChoosing(false);
   };
 
+  const [stopped, setStopped] = useState(false);
+  const quit = async () => {
+    try {
+      await api("POST", "quit");
+      setStopped(true);
+    } catch (e) {
+      setProblem(message(e));
+    }
+  };
+
   const remove = async (p: Listed) => {
     if (!confirm(`Remove "${p.title || p.fileName}" from the list?\n\nYour verse changes will be lost. The original recording and exported videos stay.`)) return;
     await api("DELETE", projectPath(p.id)).catch((e) => setProblem(message(e)));
     load();
   };
 
+  if (stopped)
+    return (
+      <main className="page narrow">
+        <h1>Sermon editor is closed</h1>
+        <p>You can close this browser tab. To use the application again, start it from the Start menu or the desktop.</p>
+      </main>
+    );
   return (
     <main className="page">
       <header className="row between">
         <h1>Sermon editor</h1>
-        <button onClick={() => go("settings")}>Settings</button>
+        <div className="row">
+          <button onClick={() => go("settings")}>Settings</button>
+          <button onClick={quit}>Quit</button>
+        </div>
       </header>
       <section className="choose">
         <div>

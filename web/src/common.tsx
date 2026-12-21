@@ -6,6 +6,8 @@ const STAGES: Record<string, string> = {
   transcript: "Writing down the speech",
   verses: "Finding the Bible verses",
   preview: "Making a preview video",
+  model: "Downloading the speech model (one time only)",
+  gpu: "Downloading the NVIDIA libraries",
   loudness: "Measuring the volume",
   video: "Making the video",
 };

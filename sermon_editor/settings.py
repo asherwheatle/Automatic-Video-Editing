@@ -5,14 +5,26 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+INSTALLED = getattr(sys, "frozen", False)
+
+
+def _user_folder() -> Path:
+    """The usual folder for application data on this system."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "Sermon Editor"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Sermon Editor"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "sermon-editor"
 
 
 def data_dir() -> Path:
-    folder = Path(os.environ.get("SERMON_EDITOR_DATA") or ROOT / "work")
+    """Projects, settings, models and logs. A developer copy uses the `work` folder."""
+    folder = Path(os.environ.get("SERMON_EDITOR_DATA") or (_user_folder() if INSTALLED else ROOT / "work"))
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

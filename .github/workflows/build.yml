@@ -1,0 +1,73 @@
+# Build the installers and test them on clean computers without a GPU.
+# A tag such as v0.4.0 also publishes the installers on the Releases page.
+name: Build
+
+on:
+  push:
+    branches: [main, "phase-*"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+          - os: macos-latest     # Apple silicon
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install
+        run: uv sync --frozen --group build
+      - name: Unit tests
+        run: uv run --no-sync pytest -q -p no:cacheprovider
+      - name: Build the program
+        run: uv run --no-sync pyinstaller --noconfirm --clean packaging/sermon-editor.spec
+      - name: Version
+        id: version
+        shell: bash
+        run: echo "value=$(uv run --no-sync python -c 'import sermon_editor; print(sermon_editor.__version__)')" >> "$GITHUB_OUTPUT"
+
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          iscc /DVersion=${{ steps.version.outputs.value }} packaging\windows.iss
+          $setup = Start-Process "dist\SermonEditor-Setup-${{ steps.version.outputs.value }}.exe" -Wait -PassThru `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/NORESTART"
+          if ($setup.ExitCode -ne 0) { throw "Setup failed: $($setup.ExitCode)" }
+          if (!(Test-Path "$env:LOCALAPPDATA\Programs\Sermon Editor\Sermon Editor.exe")) { throw "Not installed" }
+      - name: Test the installed program
+        if: runner.os == 'Windows'
+        run: python packaging/smoke_test.py "$env:LOCALAPPDATA\Programs\Sermon Editor"
+
+      - name: macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil create -volname "Sermon Editor" -srcfolder "dist/Sermon Editor.app" -ov -format UDZO \
+            "dist/SermonEditor-${{ steps.version.outputs.value }}-mac.dmg"
+      - name: Test the program
+        if: runner.os == 'macOS'
+        run: python3 packaging/smoke_test.py "dist/Sermon Editor.app/Contents/MacOS"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+          if-no-files-found: error
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "Sermon Editor $GITHUB_REF_NAME" --notes-file packaging/RELEASE.md
+          gh release upload "$GITHUB_REF_NAME" dist/*.exe dist/*.dmg --clobber

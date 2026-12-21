@@ -87,7 +87,21 @@ def export(args: argparse.Namespace) -> None:
     print(f"{done.notes}: text for the video description")
 
 
+def _log_to_file() -> None:
+    """A window program has no console. Its messages go to a file in the data folder."""
+    if sys.stdout is None or sys.stderr is None:
+        log = (data_dir() / "log.txt").open("a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+        print(f"\n{time.strftime('%Y-%m-%d %H:%M:%S')} start", flush=True)
+
+
 def main() -> None:
+    if sys.argv[1:2] == ["dialog"]:         # see dialog.py
+        from .dialog import main as dialog
+
+        return dialog(sys.argv[2])
+    _log_to_file()
     parser = argparse.ArgumentParser(prog="sermon-editor")
     parser.set_defaults(run=start, port=8765, no_browser=False)
     commands = parser.add_subparsers()

@@ -1,6 +1,6 @@
 [project]
 name = "sermon-editor"
-version = "0.0.1"
+dynamic = ["version"]
 description = "Local, free automatic editor for sermon videos"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -13,9 +13,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gpu = ["nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9"]
+gpu = ["nvidia-cublas-cu12; sys_platform == 'win32'"]
 
 [dependency-groups]
+build = [
+    "pyinstaller>=6.22.3",
+]
 dev = [
     "httpx>=0.29.0",
     "pytest",
@@ -28,6 +31,9 @@ sermon-editor = "sermon_editor.cli:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "sermon_editor/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["sermon_editor"]
 
@@ -35,4 +41,7 @@ packages = ["sermon_editor"]
 testpaths = ["tests"]
 
 [tool.uv]
-required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]

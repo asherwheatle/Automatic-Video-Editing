@@ -1,22 +1,28 @@
 # Automatic-Video-Editing
 web app for automated sermon editing. 
 
-The full design is in [SPECIFICATION.md](SPECIFICATION.md). The test results are in [docs/PHASE0.md](docs/PHASE0.md), [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md) and [docs/PHASE3.md](docs/PHASE3.md).
+The full design is in [SPECIFICATION.md](SPECIFICATION.md). The test results are in [docs/PHASE0.md](docs/PHASE0.md), [docs/PHASE1.md](docs/PHASE1.md), [docs/PHASE2.md](docs/PHASE2.md), [docs/PHASE3.md](docs/PHASE3.md) and [docs/PHASE4.md](docs/PHASE4.md).
 
 ## Status
 
-Phase 3 is complete: the application has a user interface. An installer (Phase 4) does not exist yet.
+Phase 4 is complete: there are installers for Windows and macOS.
+
+## Install
+
+Download the installer from the [Releases](../../releases) page.
+
+- **Windows 10 or 11:** open `SermonEditor-Setup-….exe`. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
+  The installer has no paid signature, thus Windows does not know it.
+- **macOS 12 or newer, Apple silicon:** open the `.dmg` file and drag **Sermon Editor** to Applications.
+  The first time, macOS blocks it: open **System Settings > Privacy & Security** and click **Open Anyway**.
+
+Start **Sermon Editor** from the Start menu, the desktop or Applications. The browser opens the application.
+To stop it, click **Quit** on the start page.
+
+The first analysis downloads the speech model (1.6 GB) one time. After that, the application operates without the internet.
+With an NVIDIA graphics card on Windows, open **Settings** and download the NVIDIA libraries (0.6 GB). The analysis is then faster.
 
 ## Use
-
-Install [uv](https://docs.astral.sh/uv/). Then run these commands in this folder:
-
-```
-uv sync --extra gpu        # with an NVIDIA card; otherwise: uv sync
-uv run --no-sync sermon-editor
-```
-
-The browser opens the application. Keep the command window open while you use it. To stop, press Ctrl+C.
 
 1. Click **Choose video** and select the recording.
 2. Type the sermon title. Click **Analyze**.
@@ -27,7 +33,18 @@ The application accepts connections from this computer only. It never changes th
 
 Keyboard: Space plays or stops. The arrow keys move 5 seconds. Ctrl+Z is undo, and Ctrl+Y is redo.
 
-## Commands without the user interface
+## Run from the source code
+
+Install [uv](https://docs.astral.sh/uv/). Then run these commands in this folder:
+
+```
+uv sync --extra gpu        # with an NVIDIA card; otherwise: uv sync
+uv run --no-sync sermon-editor
+```
+
+The data is then in the `work` folder. To build the installers, see [packaging/README.md](packaging/README.md).
+
+Commands without the user interface:
 
 ```
 uv run --no-sync sermon-editor analyze "noneditvideos/12880001.MP4" --title "You're a Son or Daughter, Not a Servant"
@@ -66,6 +83,7 @@ Then run `npm run build` in `web`. It writes the result to `sermon_editor/static
 
 The Berean Standard Bible (`data/bibles/bsb.txt`) is in the public domain.
 
-To use the NIV, put your licensed file at `data/bibles/private/niv.txt` and select NIV before the analysis.
+To use the NIV, open **Settings**, type `NIV` and select your licensed text file. Then select NIV before the analysis.
+From the source code, you can also put the file at `data/bibles/private/niv.txt`.
 Each line has the reference, a tab and the text: `John 3:16<TAB>text`. Book names must agree with `bsb.txt`.
 Git ignores the `private` folder. Do not add NIV text to this repository.

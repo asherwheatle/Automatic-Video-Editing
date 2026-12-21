@@ -39,7 +39,9 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           iscc /DVersion=${{ steps.version.outputs.value }} packaging\windows.iss
-          dist\SermonEditor-Setup-${{ steps.version.outputs.value }}.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART
+          $setup = Start-Process "dist\SermonEditor-Setup-${{ steps.version.outputs.value }}.exe" -Wait -PassThru `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/NORESTART"
+          if ($setup.ExitCode -ne 0) { throw "Setup failed: $($setup.ExitCode)" }
           if (!(Test-Path "$env:LOCALAPPDATA\Programs\Sermon Editor\Sermon Editor.exe")) { throw "Not installed" }
       - name: Test the installed program
         if: runner.os == 'Windows'

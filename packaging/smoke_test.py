@@ -38,8 +38,9 @@ def say(text: str, file: Path) -> None:
 def main() -> None:
     app = Path(sys.argv[1]).resolve()
     cli = app / ("sermon-editor.exe" if os.name == "nt" else "sermon-editor")
-    ffmpeg = next(p for p in app.rglob("ffmpeg*") if p.is_file() and p.suffix in ("", ".exe")
-                  and "ffmpeg" in p.name.lower() and p.stat().st_size > 1_000_000)
+    # macOS keeps the files of an app in Contents, one level above the programs.
+    ffmpeg = next(p for p in (app if os.name == "nt" else app.parent).rglob("ffmpeg*")
+                  if p.is_file() and p.stat().st_size > 1_000_000 and os.access(p, os.X_OK))
     work = Path(tempfile.mkdtemp())
     data = Path(os.environ.get("SMOKE_DATA") or work / "data")     # SMOKE_DATA: keep the model for a second test
     env = {**os.environ, "SERMON_EDITOR_DATA": str(data)}

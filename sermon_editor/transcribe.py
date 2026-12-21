@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-import site
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import pairwise
@@ -12,10 +12,11 @@ from pathlib import Path
 import numpy as np
 
 from .jobs import Progress
+from .downloads import gpu_libraries
 from .media import SAMPLE_RATE
 
 GPU_MODEL = "large-v3-turbo"
-CPU_MODEL = "small.en"
+CPU_MODEL = "large-v3-turbo"     # 2 times slower than small.en on a CPU, but it finds more verses
 
 
 @dataclass(frozen=True)
@@ -26,17 +27,22 @@ class Word:
     prob: float
 
 
+_added: set[Path] = set()
+
+
 def _add_cuda_dlls() -> None:
-    """Windows does not search pip-installed NVIDIA libraries by default."""
+    """Windows does not search the downloaded NVIDIA libraries by default."""
     if os.name != "nt":
         return
-    for root in site.getsitepackages():
-        for folder in Path(root, "nvidia").glob("*/bin"):
+    for folder in gpu_libraries():
+        if folder not in _added:
+            _added.add(folder)
             os.add_dll_directory(str(folder))
             os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ['PATH']}"
 
 
 def gpu_available() -> bool:
+    """True if there is an NVIDIA card. The libraries can still be missing."""
     import ctranslate2
 
     try:
@@ -59,6 +65,13 @@ def split_at_quiet(audio: np.ndarray, pieces: int, search: float = 15.0) -> list
         energy = np.convolve((blocks.astype(np.float64) ** 2).sum(axis=1), np.ones(3), "valid")
         cuts.append(low + int(energy.argmin()) * step + step * 3 // 2)
     return [*cuts, len(audio)]
+
+
+def engine(device: str = "auto", model: str | None = None) -> tuple[str, str]:
+    """The model and the device for a transcription."""
+    if device == "cuda" or (device == "auto" and gpu_available() and gpu_libraries()):
+        return model or GPU_MODEL, "cuda"
+    return model or CPU_MODEL, "cpu"
 
 
 def _run(audio: np.ndarray, model: str, device: str, compute: str, progress: Progress) -> list[Word]:
@@ -97,19 +110,23 @@ def _run(audio: np.ndarray, model: str, device: str, compute: str, progress: Pro
 
 def transcribe(
     audio: np.ndarray, device: str = "auto", model: str | None = None,
-    progress: Progress | None = None,
+    progress: Progress | None = None, get_model: Callable[[str], Path] | None = None,
 ) -> tuple[list[Word], str]:
-    """Return the words and a description of the engine. Fall back to the CPU if the GPU fails."""
+    """Return the words and a description of the engine. Fall back to the CPU if the GPU fails.
+
+    `get_model` gives the folder of a model. It downloads the model if necessary.
+    """
     progress = progress or Progress()
-    if device == "cuda" or (device == "auto" and gpu_available()):
+    find = get_model or (lambda name: Path(name))
+    name, where = engine(device, model)
+    if where == "cuda":
         _add_cuda_dlls()
-        name = model or GPU_MODEL
+        folder = str(find(name))        # a failed download is not a reason to use the CPU
         try:
-            return _run(audio, name, "cuda", "int8_float16", progress), f"{name} (GPU)"
+            return _run(audio, folder, "cuda", "int8_float16", progress), f"{name} (GPU)"
         except (RuntimeError, OSError) as error:
             if device == "cuda":
                 raise
             print(f"GPU transcription failed ({error}). Using the CPU.")
-            model = None
-    name = model or CPU_MODEL
-    return _run(audio, name, "cpu", "int8", progress), f"{name} (CPU)"
+            name = model or CPU_MODEL
+    return _run(audio, str(find(name)), "cpu", "int8", progress), f"{name} (CPU)"

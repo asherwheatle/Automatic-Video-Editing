@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, message, type SettingsData, type UserSettings } from "./api";
+import { api, type Job, message, type SettingsData, type System, type UserSettings } from "./api";
 import { go } from "./App";
-import { Problem, TitlePicture } from "./common";
+import { active, JobProgress, Problem, TitlePicture, useJob } from "./common";
 
 const FILES: { name: "logo" | "introVideo" | "introMusic" | "outroVideo" | "outroMusic"; kind: string; label: string }[] = [
   { name: "logo", kind: "picture", label: "Logo" },
@@ -22,7 +22,38 @@ export function Settings() {
     setData(d);
     setText({ church: d.settings.church, closing: d.settings.closing, credits: d.settings.credits });
   };
+  const [system, setSystem] = useState<System | null>(null);
+  const [gpuJob, setGpuJob] = useJob(null, () => api<System>("GET", "system").then(setSystem));
+  const [bibleName, setVersionName] = useState("");
+  const [bibleNote, setBibleNote] = useState("");
   useEffect(() => void api<SettingsData>("GET", "settings").then(show, (e) => setProblem(message(e))), []);
+  useEffect(() => {
+    api<System>("GET", "system").then((s) => {
+      setSystem(s);
+      if (active(s.job)) setGpuJob(s.job);
+    }, () => undefined);
+  }, []);
+  const download = async () => {
+    setProblem("");
+    try {
+      setGpuJob(await api<Job>("POST", "gpu"));
+    } catch (e) {
+      setProblem(message(e));
+    }
+  };
+  const addBible = async () => {
+    setProblem("");
+    setBibleNote("");
+    try {
+      const answer = await api<{ versions: string[]; added: string | null; verses?: number }>("POST", "bibles", { version: bibleName });
+      if (!answer.added || !data) return;
+      setData({ ...data, versions: answer.versions });
+      setBibleNote(`${answer.added} is added (${answer.verses?.toLocaleString()} verses). Select it before the analysis.`);
+      setVersionName("");
+    } catch (e) {
+      setProblem(message(e));
+    }
+  };
 
   const save = async (change: Partial<UserSettings>) => {
     setProblem("");
@@ -117,6 +148,50 @@ export function Settings() {
               </select>
             </label>
           </section>
+          <section className="fields">
+            <h2>Bible versions</h2>
+            <p className="quiet">
+              The Berean Standard Bible is supplied. To use a different version, for example the NIV, add a text file that you have
+              permission to use. Each line has the reference, a tab and the verse: <code>John 3:16→For God so loved…</code>
+            </p>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addBible();
+              }}
+            >
+              <input aria-label="Name of the version" placeholder="Name, for example NIV" maxLength={10} value={bibleName} onChange={(e) => setVersionName(e.target.value)} />
+              <button disabled={!bibleName.trim()}>Choose file</button>
+            </form>
+            {bibleNote && <p className="ok">{bibleNote}</p>}
+          </section>
+          {system && (
+            <section className="fields">
+              <h2>This computer</h2>
+              {system.gpu === "ready" && <p>The analysis uses your NVIDIA graphics card.</p>}
+              {system.gpu === "none" && <p>The analysis uses the processor. It takes longer than with an NVIDIA graphics card.</p>}
+              {system.gpu === "available" &&
+                (active(gpuJob) ? (
+                  <JobProgress job={gpuJob!} />
+                ) : (
+                  <div className="file">
+                    <div>
+                      <strong>Use your NVIDIA graphics card</strong>
+                      <span className="quiet">
+                        The analysis is approximately 3 times faster, and it finds the verses better. This is a download of{" "}
+                        {(system.gpuSize / 1e9).toFixed(1)} GB, one time only.
+                      </span>
+                      {gpuJob?.state === "failed" && <Problem text={gpuJob.error} />}
+                    </div>
+                    <button onClick={download}>Download</button>
+                  </div>
+                ))}
+              <p className="quiet path">
+                Version {system.version}. Your projects and settings are in {system.dataFolder}
+              </p>
+            </section>
+          )}
         </>
       )}
     </main>

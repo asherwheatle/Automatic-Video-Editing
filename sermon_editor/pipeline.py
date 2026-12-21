@@ -24,7 +24,8 @@ from .quotation import check_quotation
 from .render import render
 from .settings import UserSettings
 from .titles import load_template
-from .transcribe import Word, transcribe
+from .downloads import MODEL_SIZE, get_model, model_folder
+from .transcribe import Word, engine, transcribe
 from .trim import suggest_trim
 from .verses import Passage, VerseFinder
 
@@ -148,7 +149,10 @@ def _analyze(src: Path, out: Path, settings: Settings, progress: Progress, stage
     heard = [*source, settings.device, settings.model]
     have_sound = stages.ready("sound", source, speech, original, sound)
     have_text = have_sound and stages.ready("transcript", heard, text)
-    progress.plan({**({} if have_sound else {"sound": 15}), **({} if have_text else {"transcript": 100}),
+    model, _ = engine(settings.device, settings.model)
+    download = not have_text and model_folder(model) is None and model in MODEL_SIZE
+    progress.plan({**({} if have_sound else {"sound": 15}), **({"model": 40} if download else {}),
+                   **({} if have_text else {"transcript": 100}),
                    "verses": 15, **({"preview": 120} if need_preview else {})})
 
     if not have_sound:
@@ -160,8 +164,17 @@ def _analyze(src: Path, out: Path, settings: Settings, progress: Progress, stage
     if not have_text:
         progress.start("transcript")
         stages.begin("transcript")
-        words, engine = transcribe(load_wav(speech), settings.device, settings.model, progress)
-        save_json(text, {"engine": engine, "words": [asdict(w) for w in words]})
+
+        def get(name: str) -> Path:
+            if model_folder(name) or name not in MODEL_SIZE:
+                return get_model(name, progress)
+            progress.start("model")
+            folder = get_model(name, progress)
+            progress.start("transcript")
+            return folder
+
+        words, used = transcribe(load_wav(speech), settings.device, settings.model, progress, get)
+        save_json(text, {"engine": used, "words": [asdict(w) for w in words]})
         stages.finish("transcript", heard)
 
     progress.start("verses")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -20,14 +21,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import pipeline
-from .bible import bible_versions, find_verses, load_bible
+from . import __version__
+from .bible import add_bible, bible_versions, find_verses, load_bible
 from .captions import FONT_DIR, timed_captions
 from .dialog import KINDS, choose
+from .downloads import get_gpu_libraries, gpu_download_size, gpu_libraries
 from .jobs import Job, JobRunner
 from .media import MediaError, load_wav, probe
 from .render import preview
 from .settings import data_dir, load_settings, session_token, update
 from .titles import fit_title, load_template
+from .transcribe import gpu_available
 from .trim import levels
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -72,6 +76,10 @@ class NewProject(BaseModel):
     path: str | None = None
 
 
+class BibleData(BaseModel):
+    version: str = Field(max_length=10)
+
+
 class AnalyzeData(BaseModel):
     title: str = Field("", max_length=300)
     bible: str = "BSB"
@@ -101,7 +109,7 @@ def reveal(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path.parent)])
 
 
-def create_app(token: str | None = None) -> FastAPI:
+def create_app(token: str | None = None, on_quit=None) -> FastAPI:
     app = FastAPI(title="Sermon editor", docs_url=None, redoc_url=None, openapi_url=None)
     token = token or session_token()
     runner, lock, dialog = JobRunner(), threading.Lock(), threading.Lock()
@@ -354,6 +362,44 @@ def create_app(token: str | None = None) -> FastAPI:
             preview(file, load_template(title, asdict(user)))
             return Response(file.read_bytes(), media_type="image/png", headers={"Cache-Control": "no-store"})
 
+    @app.get("/api/system")
+    def system() -> dict:
+        """The computer: is there an NVIDIA card, and are its libraries ready?"""
+        card = sys.platform != "darwin" and gpu_available()
+        ready = bool(card and gpu_libraries())
+        job = active.get("")
+        return {"version": __version__, "gpu": "ready" if ready else "available" if card else "none",
+                "gpuSize": gpu_download_size(), "dataFolder": str(data_dir()), "job": job_view(job)}
+
+    @app.post("/api/gpu")
+    def gpu() -> dict:
+        """Download the NVIDIA libraries, so that the analysis can use the card."""
+        if os.name != "nt":
+            raise ValueError("This is necessary only on Windows.")
+        with lock:
+            if busy(""):
+                raise HTTPException(409, "The download is already in progress.")
+            active[""] = runner.add("gpu", get_gpu_libraries)
+        return job_view(active[""])
+
+    @app.post("/api/bibles")
+    def new_bible(data: BibleData) -> dict:
+        """Add a Bible file, for example a licensed NIV text."""
+        path = choose("bible")
+        if not path:
+            return {"versions": bible_versions(), "added": None}
+        bible = add_bible(path, data.version)
+        return {"versions": bible_versions(), "added": data.version.strip().upper(),
+                "verses": len(bible.verses)}
+
+    @app.post("/api/quit")
+    def quit_app() -> dict:
+        if any(job.state in ("queued", "running") for job in runner.jobs.values()):
+            raise HTTPException(409, "Wait until the work is complete, or cancel it first.")
+        if on_quit:
+            threading.Timer(0.3, on_quit).start()
+        return {}
+
     @app.get("/api/settings")
     def settings() -> dict:
         user = load_settings()
@@ -374,29 +420,38 @@ def create_app(token: str | None = None) -> FastAPI:
     return app
 
 
+def _running(port: int) -> bool:
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/hello", timeout=1) as answer:
+            return json.load(answer).get("app") == "sermon-editor"
+    except (OSError, ValueError):
+        return False
+
+
 def serve(port: int = 8765, open_browser: bool = True) -> None:
     import socket
-    import urllib.request
     import webbrowser
 
     import uvicorn
 
     token = session_token()
+    port_file = data_dir() / "port.txt"
 
     def show(number: int) -> None:
         address = f"http://127.0.0.1:{number}/?token={token}"
         if open_browser:
             webbrowser.open(address)
         else:
-            print(address)
+            print(address, flush=True)
 
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/hello", timeout=1) as answer:
-            if json.load(answer).get("app") == "sermon-editor":
-                print("The application is already running.")
-                return show(port)
-    except (OSError, ValueError):
-        pass
+    # A second start opens the browser for the application that is already running.
+    known = port_file.read_text().strip() if port_file.is_file() else ""
+    for number in dict.fromkeys([int(known) if known.isdigit() else port, port]):
+        if _running(number):
+            print("The application is already running.")
+            return show(number)
     with socket.socket() as test:
         try:
             test.bind(("127.0.0.1", port))
@@ -405,6 +460,14 @@ def serve(port: int = 8765, open_browser: bool = True) -> None:
             with socket.socket() as free:
                 free.bind(("127.0.0.1", 0))
                 port = free.getsockname()[1]
+    port_file.write_text(str(port))
+    server = uvicorn.Server(uvicorn.Config(None, host="127.0.0.1", port=port, log_level="warning",
+                                           log_config=None))
+    server.config.app = create_app(token, on_quit=lambda: setattr(server, "should_exit", True))
     threading.Thread(target=lambda: (time.sleep(1), show(port)), daemon=True).start()
-    print(f"Sermon editor: http://127.0.0.1:{port}  Press Ctrl+C to stop.")
-    uvicorn.run(create_app(token), host="127.0.0.1", port=port, log_level="warning")
+    print(f"Sermon editor: http://127.0.0.1:{port}  Press Ctrl+C to stop.", flush=True)
+    try:
+        server.run()
+    finally:
+        if port_file.is_file() and port_file.read_text().strip() == str(port):
+            port_file.unlink()

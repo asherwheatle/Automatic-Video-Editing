@@ -168,3 +168,4 @@ strong.path, p.path:not(.quiet) { font-weight: 700; }
   .choose, .videos li { flex-wrap: wrap; }
   .videos a { flex-basis: 100%; }
 }
+code { font-family: Consolas, monospace; font-size: 14px; background: #e4e9ef; padding: 1px 4px; border-radius: 4px; }

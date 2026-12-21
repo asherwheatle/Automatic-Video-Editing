@@ -12,7 +12,7 @@ export type Trim = { start: number; end: number; confirmed: boolean };
 export type Quotation = { verses: number; part: number; warning: string };
 export type Job = {
   id: string;
-  kind: "analyze" | "export";
+  kind: "analyze" | "export" | "gpu";
   state: "queued" | "running" | "done" | "failed" | "cancelled";
   stage: string;
   fraction: number;
@@ -55,6 +55,7 @@ export type UserSettings = {
   outputFolder: string;
 };
 export type SettingsData = { settings: UserSettings; versions: string[]; outputFolder: string };
+export type System = { version: string; gpu: "none" | "available" | "ready"; gpuSize: number; dataFolder: string; job: Job | null };
 export type Speech = { words: [string, number, number][]; levels: number[] };
 
 export class ApiError extends Error {

@@ -123,7 +123,7 @@ def analyze(src: Path, out: Path, settings: Settings = Settings(), progress: Pro
         small = None
         if not have_preview:
             stages.begin("preview")
-            small = pool.submit(make_preview, src, out / "preview.mp4", beside)
+            small = pool.submit(make_preview, src, out / "preview.mp4", beside, info.duration)
         try:
             file = _analyze(src, out, settings, progress, stages, info, source, not have_preview)
             if small:
@@ -159,7 +159,7 @@ def _analyze(src: Path, out: Path, settings: Settings, progress: Progress, stage
         progress.start("sound")
         need_space(out, info.duration * 200_000)
         stages.begin("sound")
-        extract_audio(src, speech, original, sound, progress)
+        extract_audio(src, speech, original, sound, progress, info.duration)
         stages.finish("sound", source)
     if not have_text:
         progress.start("transcript")

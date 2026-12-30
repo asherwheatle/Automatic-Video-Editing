@@ -132,3 +132,28 @@ export function TitlePicture({ title }: { title: string }) {
     </div>
   );
 }
+
+type Update = { version: string; update: { version: string; url: string } | null };
+
+/** Says when a newer version is on the Releases page. Nothing without the internet. */
+export function UpdateNotice() {
+  const [found, setFound] = useState<Update["update"]>(null);
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    api<Update>("GET", "update").then((u) => setFound(u.update), () => undefined);
+  }, []);
+  if (!found || hidden) return null;
+  return (
+    <p className="update row" role="status">
+      <span>
+        Sermon Editor {found.version} is available. Download and run the new installer. Your videos and settings stay.
+      </span>
+      <a href={found.url} target="_blank" rel="noreferrer">
+        Download
+      </a>
+      <button className="plain" onClick={() => setHidden(true)} aria-label="Hide the update notice">
+        Later
+      </button>
+    </p>
+  );
+}

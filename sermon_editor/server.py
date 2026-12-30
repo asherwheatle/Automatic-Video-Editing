@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import pipeline
+from . import pipeline, updates
 from . import __version__
 from .bible import add_bible, bible_versions, find_verses, load_bible
 from .captions import FONT_DIR, timed_captions
@@ -370,6 +370,11 @@ def create_app(token: str | None = None, on_quit=None) -> FastAPI:
         job = active.get("")
         return {"version": __version__, "gpu": "ready" if ready else "available" if card else "none",
                 "gpuSize": gpu_download_size(), "dataFolder": str(data_dir()), "job": job_view(job)}
+
+    @app.get("/api/update")
+    def update_available() -> dict:
+        """A newer version on GitHub, if there is one. Without the internet, there is no update."""
+        return updates.check()
 
     @app.post("/api/gpu")
     def gpu() -> dict:

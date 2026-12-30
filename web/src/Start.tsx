@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, clock, type Listed, message, projectPath } from "./api";
 import { go } from "./App";
-import { active, Problem } from "./common";
+import { active, Problem, UpdateNotice } from "./common";
 
 function status(p: Listed): string {
   if (active(p.job)) return `${p.job!.kind === "analyze" ? "Analyzing" : "Exporting"}, ${Math.floor(p.job!.fraction * 100)}%`;
@@ -66,6 +66,7 @@ export function Start() {
           <button onClick={quit}>Quit</button>
         </div>
       </header>
+      <UpdateNotice />
       <section className="choose">
         <div>
           <h2>Edit a new recording</h2>

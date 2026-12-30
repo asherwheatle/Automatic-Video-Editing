@@ -41,6 +41,9 @@ input.time { width: 92px; padding: 5px 8px; font-variant-numeric: tabular-nums; 
 .row { display: flex; gap: 8px; align-items: center; }
 .between { justify-content: space-between; }
 .quiet { color: var(--soft); font-size: 14px; }
+.update { background: #e3eef7; padding: 8px 12px; border-radius: 6px; font-size: 14px; flex-wrap: wrap; }
+.update span { flex: 1; min-width: 240px; }
+.update a { color: var(--blue); font-weight: 700; }
 .warning, .problem { background: var(--orange-soft); color: #8a2a03; padding: 8px 12px; border-radius: 6px; font-size: 14px; }
 .pad { margin: 12px 16px; }
 .ok { color: var(--green); }

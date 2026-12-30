@@ -118,6 +118,13 @@ def test_probe_needs_sound():
     assert (info.duration, info.width, info.height, info.fps) == (62.5, 1920, 1080, "30000/1001")
 
 
+def test_probe_error_shows_the_ffmpeg_log():
+    with pytest.raises(MediaError, match="Invalid data found"):
+        parse_probe("x.mp4: Invalid data found when processing input")
+    with pytest.raises(MediaError, match="no output"):
+        parse_probe("")
+
+
 def test_bible_file_without_verses(tmp_path):
     (tmp_path / "x.txt").write_text("nothing")
     with pytest.raises(ValueError):

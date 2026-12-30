@@ -46,6 +46,6 @@ folder = COLLECT(app, cli, a.binaries, a.datas, name="Sermon Editor", upx=False)
 
 if MAC:
     BUNDLE(folder, name="Sermon Editor.app", icon=ICON, bundle_identifier="org.sermon-editor.app",
-           info_plist={"CFBundleShortVersionString": "0.4.0", "LSMinimumSystemVersion": "12.0",
+           info_plist={"CFBundleShortVersionString": "0.4.1", "LSMinimumSystemVersion": "12.0",
                        "NSHighResolutionCapable": True,
                        "LSUIElement": True})    # no Dock icon: the application has no window of its own

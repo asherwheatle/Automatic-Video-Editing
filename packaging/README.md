@@ -16,6 +16,8 @@ The installers are in the **Artifacts** of the run.
    ```
 
 4. GitHub makes a **draft** release with the two installers. Examine it, then click **Publish release**.
+   After that, the start page of earlier versions shows that the new version is available, with a link to it.
+   A draft or a pre-release does not cause this notice. The version in step 1 must be the same as the tag, or the new version also shows the notice.
 
 ## Build on your own computer
 
